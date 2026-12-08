@@ -187,7 +187,14 @@ pub fn parse_firewall_rule(id: &str, store: RuleStore, text: &str) -> FirewallRu
                 };
             }
             "Protocol" => rule.protocol = value.parse().unwrap_or(-1),
-            "Profile" => rule.profiles |= profile_mask(value),
+            "Profile" => match profile_mask(value) {
+                0 => {
+                    if !rule.unmodeled_fields.iter().any(|field| field == "Profile") {
+                        rule.unmodeled_fields.push("Profile".to_owned());
+                    }
+                }
+                mask => rule.profiles |= mask,
+            },
             "Name" => rule.name = owned,
             "EmbedCtxt" => rule.grouping = owned,
             "App" => rule.application = owned,
@@ -421,5 +428,34 @@ mod tests {
         );
         assert_eq!(rule.unmodeled_fields, vec!["NewThing".to_owned()]);
         assert_eq!(rule.local_ports, vec!["RPC".to_owned()]);
+    }
+
+    #[test]
+    fn unrecognized_profile_is_unmodeled_instead_of_all_profiles() {
+        let rule = parse_firewall_rule(
+            "r",
+            RuleStore::Local,
+            "v2.33|Action=Block|Active=TRUE|Dir=In|Protocol=6|LPort=445|Profile=Lab|Name=x|",
+        );
+        assert!(rule.unmodeled_fields.iter().any(|field| field == "Profile"));
+        let mixed = parse_firewall_rule(
+            "r",
+            RuleStore::Local,
+            "v2.33|Action=Block|Active=TRUE|Dir=In|Protocol=6|Profile=Public|Profile=Lab|Name=x|",
+        );
+        assert_eq!(mixed.profiles, 4);
+        assert!(
+            mixed
+                .unmodeled_fields
+                .iter()
+                .any(|field| field == "Profile")
+        );
+        let absent = parse_firewall_rule(
+            "r",
+            RuleStore::Local,
+            "v2.33|Action=Block|Active=TRUE|Dir=In|Protocol=6|Name=x|",
+        );
+        assert_eq!(absent.profiles, 0x7fff_ffff);
+        assert!(absent.unmodeled_fields.is_empty());
     }
 }
