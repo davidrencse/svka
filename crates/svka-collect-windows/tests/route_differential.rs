@@ -1,5 +1,6 @@
 #![cfg(windows)]
 
+use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::process::Command;
 
@@ -128,10 +129,29 @@ fn agrees(model: &PathDecision, kernel: Option<&KernelRoute>) -> Option<bool> {
         (PathDecision::Ambiguous { candidates }, Some(route)) => {
             Some(candidates.iter().any(|candidate| same(candidate, route)))
         }
-        (PathDecision::NoRoute, None) => Some(true),
+        (PathDecision::NoRoute | PathDecision::Unroutable { .. }, None) => Some(true),
         (PathDecision::Unknown { .. }, _) => None,
         _ => Some(false),
     }
+}
+
+fn group(destination: &IpAddr, model: &PathDecision, kernel: Option<&KernelRoute>) -> String {
+    let range = match destination {
+        IpAddr::V4(value) => format!("{}.0.0.0/8", value.octets()[0]),
+        IpAddr::V6(value) => format!("{:x}::/16", value.segments()[0]),
+    };
+    let model_kind = match model {
+        PathDecision::Route(selected) => format!("route /{}", selected.prefix_length),
+        PathDecision::Ambiguous { .. } => "ambiguous".to_owned(),
+        PathDecision::NoRoute => "no route".to_owned(),
+        PathDecision::Unroutable { .. } => "unroutable".to_owned(),
+        PathDecision::Unknown { .. } => "unknown".to_owned(),
+    };
+    let kernel_kind = kernel.map_or_else(
+        || "none".to_owned(),
+        |route| format!("route /{} if {}", route.prefix_length, route.if_index),
+    );
+    format!("{range} model {model_kind} kernel {kernel_kind}")
 }
 
 fn find_net_route(sample: &[IpAddr]) -> Vec<(IpAddr, u32, String)> {
@@ -170,12 +190,16 @@ fn route_model_agrees_with_the_windows_kernel_on_ci_runners() {
     let mut compared = 0;
     let mut unknown = 0;
     let mut divergences = Vec::new();
+    let mut groups: BTreeMap<String, usize> = BTreeMap::new();
     for destination in &targets {
         let model = decide(destination, &routes, &interfaces);
         let kernel = best_route(destination).ok();
         match agrees(&model, kernel.as_ref()) {
             Some(true) => compared += 1,
             Some(false) => {
+                *groups
+                    .entry(group(destination, &model, kernel.as_ref()))
+                    .or_default() += 1;
                 divergences.push(format!("{destination}: model {model:?} kernel {kernel:?}"));
             }
             None => unknown += 1,
@@ -185,7 +209,11 @@ fn route_model_agrees_with_the_windows_kernel_on_ci_runners() {
         "compared {compared} destinations, {unknown} unknown, {} divergent",
         divergences.len()
     );
-    assert!(divergences.is_empty(), "{}", divergences.join("\n"));
+    for (name, count) in &groups {
+        println!("divergent group {count:>5}  {name}");
+    }
+    let shown: Vec<&String> = divergences.iter().take(20).collect();
+    assert!(divergences.is_empty(), "{shown:#?}");
     let sample: Vec<IpAddr> = targets
         .iter()
         .filter(|address| address.is_ipv4())

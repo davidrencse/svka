@@ -68,8 +68,10 @@ pub fn agrees(model: &PathDecision, kernel: &KernelOutcome) -> Option<bool> {
                 .iter()
                 .any(|candidate| matches_kernel(candidate, route)),
         ),
-        (PathDecision::NoRoute, KernelOutcome::Failed { .. }) => Some(true),
-        (PathDecision::NoRoute, KernelOutcome::Route(_))
+        (PathDecision::NoRoute | PathDecision::Unroutable { .. }, KernelOutcome::Failed { .. }) => {
+            Some(true)
+        }
+        (PathDecision::NoRoute | PathDecision::Unroutable { .. }, KernelOutcome::Route(_))
         | (PathDecision::Route(_) | PathDecision::Ambiguous { .. }, KernelOutcome::Failed { .. }) => {
             Some(false)
         }
@@ -145,6 +147,9 @@ pub fn render(snapshot: &HostSnapshot, report: &PathReport) -> String {
         }
         PathDecision::NoRoute => {
             output.push_str("model        no route, traffic to this address fails\n");
+        }
+        PathDecision::Unroutable { reason } => {
+            let _ = writeln!(output, "model        unroutable, {reason}");
         }
         PathDecision::Unknown { reason } => {
             let _ = writeln!(output, "model        unknown, {reason}");

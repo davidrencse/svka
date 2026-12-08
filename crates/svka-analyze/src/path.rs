@@ -44,7 +44,22 @@ pub enum PathDecision {
     Route(Selected),
     Ambiguous { candidates: Vec<Selected> },
     NoRoute,
+    Unroutable { reason: String },
     Unknown { reason: String },
+}
+
+fn unroutable(destination: &IpAddr) -> Option<&'static str> {
+    let IpAddr::V4(value) = destination else {
+        return None;
+    };
+    let first = value.octets()[0];
+    if first == 0 {
+        Some("0.0.0.0/8 addresses identify this network and are never sent as destinations")
+    } else if first >= 240 {
+        Some("240.0.0.0/4 addresses are reserved and Windows does not route them")
+    } else {
+        None
+    }
 }
 
 fn bits(address: &IpAddr) -> (u128, u32) {
@@ -87,6 +102,11 @@ pub fn decide(
     {
         return PathDecision::Unknown {
             reason: "link-local destinations need an interface scope".to_owned(),
+        };
+    }
+    if let Some(reason) = unroutable(destination) {
+        return PathDecision::Unroutable {
+            reason: reason.to_owned(),
         };
     }
     let mut candidates = Vec::new();
@@ -242,6 +262,29 @@ mod tests {
             decide(&address("::1"), &routes, &[interface(5, 25)]),
             PathDecision::NoRoute
         );
+    }
+
+    #[test]
+    fn reserved_and_this_network_addresses_are_unroutable() {
+        let routes = [route("0.0.0.0", 0, "192.168.1.1", 5, 0)];
+        let up = [interface(5, 25)];
+        for value in ["240.0.0.1", "255.255.255.254", "0.1.2.3"] {
+            assert!(
+                matches!(
+                    decide(&address(value), &routes, &up),
+                    PathDecision::Unroutable { .. }
+                ),
+                "{value}"
+            );
+        }
+        assert!(matches!(
+            decide(&address("239.255.255.255"), &routes, &up),
+            PathDecision::Route(_)
+        ));
+        assert!(matches!(
+            decide(&address("1.0.0.0"), &routes, &up),
+            PathDecision::Route(_)
+        ));
     }
 
     #[test]
