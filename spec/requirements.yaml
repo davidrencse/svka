@@ -1,0 +1,101 @@
+id: requirements
+version: 0.1.0
+classification_values: [mandatory, recommended, optional, future]
+platform_mapping: Requirements name facilities generically or by their Linux name. Windows equivalents are defined by platforms.yaml and the C-WIN components in architecture.yaml. Policy routing rules have no Windows equivalent and are satisfied by recording that absence; nftables maps to Windows Defender Firewall plus WFP enumeration; resolv.conf and systemd-resolved map to adapter DNS settings and the NRPT; network namespaces map to the single host stack plus virtual adapters.
+functional:
+  observability:
+    - {id: FR-OBS-01, class: mandatory, text: Enumerate TCP, UDP, raw, and ICMP sockets for IPv4 and IPv6 in every network namespace the collector can enter, with state, addresses, ports, inode, uid, and kernel socket cookie when available.}
+    - {id: FR-OBS-02, class: mandatory, text: Enumerate interfaces, addresses, link state, type, MTU, master and slave relationships, and namespace membership.}
+    - {id: FR-OBS-03, class: mandatory, text: Read all routing tables, policy routing rules, and neighbor tables for IPv4 and IPv6.}
+    - {id: FR-OBS-04, class: mandatory, text: Subscribe to configuration change notifications for links, addresses, routes, rules, and neighbors, and emit ordered change events.}
+    - {id: FR-OBS-05, class: mandatory, text: Record OS resolver configuration including resolv.conf, systemd-resolved per-link servers and domains, and NetworkManager state when present.}
+    - {id: FR-OBS-06, class: mandatory, text: Capture socket lifecycle events (create, connect, accept, close) with process context in kernel context when eBPF is available.}
+    - {id: FR-OBS-07, class: mandatory, text: Parse plaintext DNS queries and responses on the endpoint without retaining payloads beyond bounded windows.}
+    - {id: FR-OBS-08, class: recommended, text: Parse TLS and QUIC ClientHello metadata (version offers, SNI, ALPN, ECH presence) for outbound connections.}
+    - {id: FR-OBS-09, class: mandatory, text: Read nftables and iptables-nft rule sets as structured data.}
+    - {id: FR-OBS-10, class: recommended, text: Read conntrack table and events.}
+    - {id: FR-OBS-11, class: recommended, text: Detect WireGuard, OpenVPN tun/tap, IPsec xfrm state and policy, and other tunnel interfaces.}
+    - {id: FR-OBS-12, class: recommended, text: Read proxy configuration from environment of attributed processes, system proxy settings, and PAC URLs where discoverable.}
+    - {id: FR-OBS-13, class: optional, text: Read wireless association metadata via nl80211 (SSID, BSSID, frequency, security suite, PMF state when reported).}
+    - {id: FR-OBS-14, class: mandatory, text: Every collector publishes a visibility contract and a live health record including drop counters.}
+  attribution:
+    - {id: FR-ATT-01, class: mandatory, text: Attribute each flow to a set of candidate process identities with an attribution method and evidence class.}
+    - {id: FR-ATT-02, class: mandatory, text: Identify processes by (boot_id, pid, start_time) and never by pid alone.}
+    - {id: FR-ATT-03, class: mandatory, text: Represent shared sockets (fork inheritance, SCM_RIGHTS passing) as multi-owner attribution.}
+    - {id: FR-ATT-04, class: mandatory, text: Mark attribution Unknown when a socket is observed without ownership evidence, with the reason.}
+    - {id: FR-ATT-05, class: recommended, text: Record executable path, content hash computed lazily under a budget, uid, cgroup path, container id when derivable.}
+    - {id: FR-ATT-06, class: recommended, text: Identify local proxy processes and represent proxied flows as two linked flows with a dependency edge.}
+  topology:
+    - {id: FR-TOP-01, class: mandatory, text: Represent gateways, resolvers, DHCP servers, VPN endpoints, and proxies as entities with identity attributes and first-seen and last-seen times.}
+    - {id: FR-TOP-02, class: mandatory, text: Mark every topology element as observed, actively measured, inferred, or unknown.}
+    - {id: FR-TOP-03, class: optional, text: Authorized active path measurement with Paris-style fixed flow identifiers, rate-limited and scoped by policy.}
+    - {id: FR-TOP-04, class: optional, text: Map remote addresses to autonomous systems using a signed offline dataset.}
+  path:
+    - {id: FR-PATH-01, class: mandatory, text: For any flow or hypothetical five-tuple and mark set, compute the local forwarding decision (rule, table, route, interface, next hop, encapsulation) using the same semantics as the kernel for the modeled subset.}
+    - {id: FR-PATH-02, class: mandatory, text: Produce a per-connection path explanation with segments labeled locally verified, actively measured, inferred upstream, theoretically possible, or unknown.}
+    - {id: FR-PATH-03, class: recommended, text: Compare computed decision against kernel route lookup via RTM_GETROUTE for the same tuple and report divergence as a model defect.}
+  exposure:
+    - {id: FR-EXP-01, class: mandatory, text: Generate an exposure matrix for every analyzed flow per exposure-model.yaml.}
+    - {id: FR-EXP-02, class: mandatory, text: State unknown attributes and unknown observers explicitly in every matrix.}
+    - {id: FR-EXP-03, class: mandatory, text: Never perform TLS interception or install trust anchors.}
+    - {id: FR-EXP-04, class: mandatory, text: Classify every flow by decrypt-later risk as plaintext, weak, classical, post_quantum_hybrid, or unknown per exposure-model#decrypt_later_risk.}
+  capture_and_decryption:
+    - {id: FR-CAP-01, class: optional, text: When enabled, record full packets of the endpoint's traffic into an encrypted, size-capped, age-capped rolling store.}
+    - {id: FR-CAP-02, class: optional, text: Decrypt TLS 1.2, TLS 1.3, and QUIC traffic of applications that export session keys in the NSS key log format, entirely on the endpoint.}
+    - {id: FR-CAP-03, class: optional, text: Show per application what was sent and received in decrypted flows, including HTTP request lines, header names and values, and body sizes, with credential-bearing values masked unless the owner asks to reveal them.}
+    - {id: FR-CAP-04, class: mandatory, text: Flows that cannot be decrypted are labeled encrypted with contents unknown and the reason, never omitted.}
+    - {id: FR-CAP-05, class: optional, text: Export a selected time window as pcapng plus key log for external tools, only on explicit command, with a warning that the export is unencrypted.}
+  mitm:
+    - {id: FR-MITM-01, class: mandatory, text: Implement detections D-ARP-01, D-GW-01, D-NDP-01, D-DHCP-01, D-ICMP-01, D-ROOT-01 at M3.}
+    - {id: FR-MITM-02, class: recommended, text: Implement D-TLS-01 and D-TLS-02 with authorized active validation.}
+  dns:
+    - {id: FR-DNS-01, class: mandatory, text: Identify every resolver in use and its transport, and attribute resolution activity to processes.}
+    - {id: FR-DNS-02, class: mandatory, text: Detect DNS traffic to resolvers not approved by policy and DNS traffic escaping a required tunnel.}
+    - {id: FR-DNS-03, class: recommended, text: Detect application-managed encrypted DNS by destination match to a signed endpoint list.}
+    - {id: FR-DNS-04, class: recommended, text: Indicators for rebinding, tunneling, and response inconsistency per detections.yaml.}
+  tls:
+    - {id: FR-TLS-01, class: mandatory, text: Enumerate system trust stores and detect additions relative to baseline and to the distribution package's shipped set.}
+    - {id: FR-TLS-02, class: recommended, text: Record negotiated TLS version and cipher where observable and flag plaintext fallback.}
+  vpn:
+    - {id: FR-VPN-01, class: mandatory, text: Verify that for all destinations covered by a tunnel requirement, the forwarding decision traverses the tunnel, for IPv4 and IPv6 separately.}
+    - {id: FR-VPN-02, class: mandatory, text: Model forwarding with the tunnel interface down and report escaping header space as counterexamples.}
+    - {id: FR-VPN-03, class: mandatory, text: Detect observed flows that bypassed a required tunnel.}
+  wifi:
+    - {id: FR-WIFI-01, class: optional, text: Maintain per-SSID BSSID and security-suite profiles and report deviations as suspected indicators.}
+  surface:
+    - {id: FR-SURF-01, class: mandatory, text: List listening sockets with bound address scope, owning process, and firewall-modeled reachability per interface and source zone.}
+    - {id: FR-SURF-02, class: mandatory, text: Distinguish listening, locally reachable, reachable from link, and reachable from routed networks under the model.}
+  ids:
+    - {id: FR-IDS-01, class: recommended, text: Detect new process-destination relationships against baseline.}
+    - {id: FR-IDS-02, class: recommended, text: Detect periodic beaconing with explainable interval statistics.}
+    - {id: FR-IDS-03, class: recommended, text: Detect volume anomalies per process with robust statistics.}
+  verification:
+    - {id: FR-VER-01, class: mandatory, text: Verify reachability, isolation, mandatory traversal, forbidden destination, and resolver restriction properties over the modeled configuration.}
+    - {id: FR-VER-02, class: mandatory, text: Return holds, violated with counterexample, or unknown with coverage gaps.}
+    - {id: FR-VER-03, class: recommended, text: Detect shadowed, redundant, and contradictory firewall rules.}
+    - {id: FR-VER-04, class: recommended, text: Verify properties across enumerated failure states (interface down, tunnel down).}
+  policy:
+    - {id: FR-POL-01, class: mandatory, text: Parse, type-check, and compile policies into an IR with stable diagnostics.}
+    - {id: FR-POL-02, class: mandatory, text: Evaluate requirements against assertions and invariants against the formal model.}
+    - {id: FR-POL-03, class: mandatory, text: Produce explanations and counterexamples for every violation.}
+  remediation:
+    - {id: FR-REM-01, class: optional, text: Propose configuration changes with reason, effect, side effects, verification result, and rollback.}
+    - {id: FR-REM-02, class: mandatory, text: Never apply a change without explicit per-change authorization.}
+  enforcement:
+    - {id: FR-ENF-01, class: future, text: Enforcement subsystem per architecture C-ENFORCE.}
+  interfaces:
+    - {id: FR-UI-01, class: mandatory, text: CLI with human and JSON output for every command.}
+    - {id: FR-UI-02, class: mandatory, text: JSON Lines streaming for monitor.}
+    - {id: FR-UI-03, class: recommended, text: Local API over a Unix domain socket with peer credential checks.}
+    - {id: FR-UI-04, class: mandatory, text: engine explain for any finding id, rendering the evidence chain without raw packets.}
+non_functional:
+  - {id: NFR-01, class: mandatory, text: Memory safety. No unsafe Rust outside crates listed in repository#unsafe_allowlist; each unsafe block is covered by tests and Miri or Kani where applicable.}
+  - {id: NFR-02, class: mandatory, text: Resource budgets per performance.yaml are met under the reference workloads.}
+  - {id: NFR-03, class: mandatory, text: Every bound overflow is counted and surfaced in health output.}
+  - {id: NFR-04, class: mandatory, text: Determinism per constitution P-05, verified by replay tests.}
+  - {id: NFR-05, class: mandatory, text: Privilege separation per security.yaml.}
+  - {id: NFR-06, class: mandatory, text: No outbound network connections by the engine unless an active feature is enabled by policy; verified by lab test.}
+  - {id: NFR-07, class: mandatory, text: Reproducible builds for release binaries within the bounds stated in factory.yaml.}
+  - {id: NFR-08, class: mandatory, text: Offline operation with all features except active validation and optional intelligence updates.}
+  - {id: NFR-09, class: recommended, text: Startup to first complete snapshot within the budget in performance.yaml.}
+  - {id: NFR-10, class: mandatory, text: Schema-versioned machine outputs with backward compatibility within a major version.}

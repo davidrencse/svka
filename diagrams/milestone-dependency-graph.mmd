@@ -1,0 +1,14 @@
+flowchart LR
+  M0["M0 Foundation"] --> M1["M1 Minimal end-to-end on Windows"]
+  M1 --> M2["M2 Continuous observability"]
+  M2 --> M3["M3 Integrity and MITM"]
+  M3 --> M4["M4 Exposure, VPN, Wi-Fi"]
+  M4 --> M5["M5 Trust graph"]
+  M5 --> M6["M6 Policy engine"]
+  M6 --> M7["M7 Formal verification"]
+  M7 --> M8["M8 Advanced analysis"]
+  M8 --> M9["M9 Extensibility"]
+  M9 --> M10["M10 Remediation and enforcement"]
+  M4 --> M11["M11 Linux adapter"]
+  M10 --> M12["M12 Production hardening"]
+  M11 --> M12

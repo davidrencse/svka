@@ -1,0 +1,36 @@
+flowchart LR
+  user(("user"))
+  proc(("process: browser"))
+  app(("application"))
+  sock(("socket"))
+  wg(("tunnel: wg0"))
+  ifc(("interface: wlan0"))
+  ap(("access point"))
+  gw(("gateway"))
+  vpn(("vpn provider"))
+  res(("resolver"))
+  ca(("certificate authority"))
+  svc(("remote service"))
+  unk(("unknown segment"))
+  zone(("trust zone: home"))
+  pol(("policy: endpoint_privacy"))
+  user -->|"owns"| proc
+  proc -->|"instance_of"| app
+  proc -->|"owns"| sock
+  sock -->|"communicates_with"| svc
+  sock -->|"routes_through"| wg
+  wg -->|"routes_through"| ifc
+  ifc -->|"routes_through"| ap
+  ap -->|"routes_through"| gw
+  gw -->|"routes_through"| unk
+  wg -->|"encapsulates"| sock
+  sock -->|"encrypts tls13"| svc
+  svc -->|"authenticates"| ca
+  app -->|"resolves_through"| res
+  app -->|"trusts"| ca
+  zone -->|"trusts"| vpn
+  gw -->|"can_observe: outer headers, sizes, timing"| sock
+  vpn -->|"can_observe: dst_ip, sni, sizes"| sock
+  res -->|"can_redirect"| proc
+  ap -->|"member_of"| zone
+  sock -.->|"violates when bypassing wg0"| pol

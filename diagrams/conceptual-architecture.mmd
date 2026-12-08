@@ -1,0 +1,9 @@
+flowchart TB
+  observe["Observe: collectors with visibility contracts"]
+  model["Model: unified state, flows, attribution"]
+  assert["Assert: evidence-classed assertions with provenance"]
+  derive["Derive: trust and exposure graph"]
+  decide["Decide: policy evaluation and formal verification"]
+  explain["Explain: findings, counterexamples, unknowns"]
+  observe --> model --> assert --> derive --> decide --> explain
+  assert --> decide

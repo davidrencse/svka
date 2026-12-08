@@ -1,0 +1,454 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:svka:schema:core:0.1.0",
+  "title": "svka canonical data models",
+  "$defs": {
+    "SchemaVersion": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+    "Hash": { "type": "string", "pattern": "^[a-z2-7]{16,104}$" },
+    "EntityId": { "type": "string", "pattern": "^e-[a-z2-7]{16}$" },
+    "EvidenceId": { "type": "string", "pattern": "^v-[a-z2-7]{16}$" },
+    "AssertionId": { "type": "string", "pattern": "^a-[a-z2-7]{16}$" },
+    "FindingId": { "type": "string", "pattern": "^f-[a-z2-7]{16}$" },
+    "AssumptionId": { "type": "string", "pattern": "^[a-z][a-z0-9_.-]{0,127}$" },
+    "Timestamp": {
+      "type": "object",
+      "required": ["boot_id", "monotonic_ns", "source_clock"],
+      "additionalProperties": false,
+      "properties": {
+        "boot_id": { "type": "string", "format": "uuid" },
+        "monotonic_ns": { "type": "integer", "minimum": 0 },
+        "realtime_ns": { "type": "integer" },
+        "source_clock": { "enum": ["boottime", "monotonic", "kernel_event", "replay"] },
+        "clock_discontinuity": { "type": "boolean" }
+      }
+    },
+    "Validity": {
+      "type": "object",
+      "required": ["from"],
+      "additionalProperties": false,
+      "properties": { "from": { "$ref": "#/$defs/Timestamp" }, "to": { "$ref": "#/$defs/Timestamp" } }
+    },
+    "EvidenceClass": { "enum": ["observed", "inferred", "potential_exposure", "suspected", "confirmed_violation", "confirmed_compromise", "formally_verified", "unknown"] },
+    "Confidence": { "enum": ["low", "medium", "high"] },
+    "Severity": { "enum": ["info", "low", "medium", "high", "critical"] },
+    "IpAddress": { "type": "string", "anyOf": [{ "format": "ipv4" }, { "format": "ipv6" }] },
+    "IpPrefix": { "type": "string", "pattern": "^[0-9a-fA-F:.]+/[0-9]{1,3}$" },
+    "L4Protocol": { "enum": ["tcp", "udp", "icmp", "icmpv6", "raw", "other"] },
+    "ProcessIdentity": {
+      "type": "object",
+      "required": ["boot_id", "pid", "start_time_ticks"],
+      "additionalProperties": false,
+      "properties": {
+        "boot_id": { "type": "string", "format": "uuid" },
+        "pid": { "type": "integer", "minimum": 1 },
+        "start_time_ticks": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "Process": {
+      "type": "object",
+      "required": ["entity_id", "identity"],
+      "additionalProperties": false,
+      "properties": {
+        "entity_id": { "$ref": "#/$defs/EntityId" },
+        "identity": { "$ref": "#/$defs/ProcessIdentity" },
+        "parent": { "$ref": "#/$defs/ProcessIdentity" },
+        "uid": { "type": "integer", "minimum": 0 },
+        "user_sid": { "type": "string", "pattern": "^S-1-[0-9-]+$" },
+        "executable_path": { "type": "string" },
+        "executable_hash": { "$ref": "#/$defs/Hash" },
+        "command_name": { "type": "string", "maxLength": 64 },
+        "cgroup_path": { "type": "string" },
+        "container_id": { "type": "string" },
+        "netns_id": { "type": "integer" },
+        "exited_at": { "$ref": "#/$defs/Timestamp" }
+      }
+    },
+    "Interface": {
+      "type": "object",
+      "required": ["entity_id", "netns_id", "ifindex", "name", "kind", "oper_state"],
+      "additionalProperties": false,
+      "properties": {
+        "entity_id": { "$ref": "#/$defs/EntityId" },
+        "netns_id": { "type": "integer", "minimum": 0 },
+        "ifindex": { "type": "integer", "minimum": 1 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "kind": { "enum": ["physical", "wireless", "loopback", "bridge", "veth", "vlan", "tun", "tap", "wireguard", "ppp", "ipsec_vti", "gre", "vxlan", "macvlan", "dummy", "virtual_other", "unknown"] },
+        "hw_address": { "type": "string" },
+        "mtu": { "type": "integer" },
+        "oper_state": { "enum": ["up", "down", "dormant", "lower_layer_down", "unknown"] },
+        "master_ifindex": { "type": "integer" },
+        "addresses": { "type": "array", "items": { "$ref": "#/$defs/IpPrefix" } }
+      }
+    },
+    "FlowKey": {
+      "type": "object",
+      "required": ["netns_id", "protocol", "local_address", "local_port", "remote_address", "remote_port"],
+      "additionalProperties": false,
+      "properties": {
+        "netns_id": { "type": "integer" },
+        "protocol": { "$ref": "#/$defs/L4Protocol" },
+        "local_address": { "$ref": "#/$defs/IpAddress" },
+        "local_port": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "remote_address": { "$ref": "#/$defs/IpAddress" },
+        "remote_port": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "socket_cookie": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "Attribution": {
+      "type": "object",
+      "required": ["candidates", "method", "evidence_class"],
+      "additionalProperties": false,
+      "properties": {
+        "candidates": { "type": "array", "items": { "$ref": "#/$defs/ProcessIdentity" } },
+        "method": { "enum": ["ebpf_kernel_context", "procfs_scan", "platform_api", "proxy_link", "none"] },
+        "evidence_class": { "$ref": "#/$defs/EvidenceClass" },
+        "unknown_reason": { "type": "string" }
+      }
+    },
+    "NetworkFlow": {
+      "type": "object",
+      "required": ["flow_id", "key", "direction", "first_seen", "last_seen", "attribution"],
+      "additionalProperties": false,
+      "properties": {
+        "flow_id": { "type": "string", "pattern": "^fl-[a-z2-7]{16}$" },
+        "key": { "$ref": "#/$defs/FlowKey" },
+        "direction": { "enum": ["outbound", "inbound", "unknown"] },
+        "is_connection": { "type": "boolean" },
+        "first_seen": { "$ref": "#/$defs/Timestamp" },
+        "last_seen": { "$ref": "#/$defs/Timestamp" },
+        "closed_at": { "$ref": "#/$defs/Timestamp" },
+        "bytes_sent": { "type": "integer", "minimum": 0 },
+        "bytes_received": { "type": "integer", "minimum": 0 },
+        "egress_ifindex": { "type": "integer" },
+        "attribution": { "$ref": "#/$defs/Attribution" },
+        "server_name": { "type": "string" },
+        "decrypt_later_risk": { "enum": ["plaintext", "weak", "classical", "post_quantum_hybrid", "unknown"] },
+        "content_status": { "enum": ["not_captured", "captured_encrypted_unknown", "captured_decrypted", "captured_plaintext"] },
+        "protection_layers": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "NetworkEvent": {
+      "type": "object",
+      "required": ["schema_version", "sequence", "collector_id", "collector_version", "time", "kind", "payload"],
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": { "$ref": "#/$defs/SchemaVersion" },
+        "sequence": { "type": "integer", "minimum": 0 },
+        "collector_id": { "type": "string" },
+        "collector_version": { "$ref": "#/$defs/SchemaVersion" },
+        "time": { "$ref": "#/$defs/Timestamp" },
+        "kind": { "enum": ["link", "address", "route", "rule", "neighbor", "socket", "socket_lifecycle", "process_exec", "process_exit", "dns", "tls_hello", "arp", "ndp", "dhcp", "icmp_redirect", "nft_ruleset", "xfrm", "conntrack", "resolver_config", "proxy_config", "trust_anchor", "wifi", "firewall_ruleset", "wfp_filters", "packet_sample", "resync_required", "drop_report"] },
+        "operation": { "enum": ["snapshot", "add", "change", "delete"] },
+        "payload": { "type": "object" }
+      }
+    },
+    "NetworkEntity": {
+      "type": "object",
+      "required": ["entity_id", "kind", "identity_attributes", "first_seen", "last_seen"],
+      "additionalProperties": false,
+      "properties": {
+        "entity_id": { "$ref": "#/$defs/EntityId" },
+        "kind": { "type": "string" },
+        "identity_attributes": { "type": "object" },
+        "labels": { "type": "object", "additionalProperties": { "type": "string" } },
+        "trust_zone_ids": { "type": "array", "items": { "type": "string" } },
+        "first_seen": { "$ref": "#/$defs/Timestamp" },
+        "last_seen": { "$ref": "#/$defs/Timestamp" }
+      }
+    },
+    "PathSegment": {
+      "type": "object",
+      "required": ["index", "entity", "segment_class", "evidence_class"],
+      "additionalProperties": false,
+      "properties": {
+        "index": { "type": "integer", "minimum": 0 },
+        "entity": { "$ref": "#/$defs/EntityId" },
+        "segment_class": { "enum": ["locally_verified", "actively_measured", "inferred_upstream", "theoretically_possible", "unknown"] },
+        "evidence_class": { "$ref": "#/$defs/EvidenceClass" },
+        "decision": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "rule_priority": { "type": "integer" },
+            "table": { "type": "integer" },
+            "route_prefix": { "$ref": "#/$defs/IpPrefix" },
+            "egress_ifindex": { "type": "integer" },
+            "next_hop": { "$ref": "#/$defs/IpAddress" },
+            "encapsulation": { "type": "string" }
+          }
+        },
+        "probe_tuple": { "$ref": "#/$defs/FlowKey" }
+      }
+    },
+    "NetworkPath": {
+      "type": "object",
+      "required": ["path_id", "subject", "segments", "computed_at"],
+      "additionalProperties": false,
+      "properties": {
+        "path_id": { "type": "string" },
+        "subject": { "oneOf": [{ "$ref": "#/$defs/FlowKey" }, { "type": "string" }] },
+        "segments": { "type": "array", "items": { "$ref": "#/$defs/PathSegment" } },
+        "computed_at": { "$ref": "#/$defs/Timestamp" },
+        "model_divergence": { "type": "boolean" }
+      }
+    },
+    "TrustEdge": {
+      "type": "object",
+      "required": ["edge_id", "kind", "source", "target", "evidence_class", "validity", "assertion_ids", "rule_id", "rule_version"],
+      "additionalProperties": false,
+      "properties": {
+        "edge_id": { "type": "string" },
+        "kind": { "type": "string" },
+        "source": { "$ref": "#/$defs/EntityId" },
+        "target": { "$ref": "#/$defs/EntityId" },
+        "evidence_class": { "$ref": "#/$defs/EvidenceClass" },
+        "confidence": { "$ref": "#/$defs/Confidence" },
+        "validity": { "$ref": "#/$defs/Validity" },
+        "assertion_ids": { "type": "array", "items": { "$ref": "#/$defs/AssertionId" }, "minItems": 1 },
+        "assumption_ids": { "type": "array", "items": { "$ref": "#/$defs/AssumptionId" } },
+        "rule_id": { "type": "string" },
+        "rule_version": { "$ref": "#/$defs/SchemaVersion" },
+        "attributes": { "type": "object" }
+      }
+    },
+    "ExposureRow": {
+      "type": "object",
+      "required": ["flow_id", "observer", "position", "readable_attributes", "modification_capabilities", "covering_layers", "basis_evidence_class", "unknown_attributes", "decrypt_later_risk"],
+      "additionalProperties": false,
+      "properties": {
+        "flow_id": { "type": "string" },
+        "observer": { "oneOf": [{ "$ref": "#/$defs/EntityId" }, { "type": "string", "pattern": "^O-[A-Z-]+$" }] },
+        "position": { "type": "integer", "minimum": 0 },
+        "readable_attributes": { "type": "array", "items": { "type": "string" } },
+        "inferable_attributes": { "type": "array", "items": { "type": "string" } },
+        "modification_capabilities": { "type": "array", "items": { "enum": ["drop", "delay", "modify", "inject", "redirect", "terminate_tls"] } },
+        "covering_layers": { "type": "array", "items": { "type": "string" } },
+        "assumption_ids": { "type": "array", "items": { "$ref": "#/$defs/AssumptionId" } },
+        "basis_evidence_class": { "enum": ["observed", "inferred", "formally_verified"] },
+        "unknown_attributes": { "type": "array", "items": { "type": "string" } },
+        "dependency_resolution": { "type": "boolean" },
+        "decrypt_later_risk": { "enum": ["plaintext", "weak", "classical", "post_quantum_hybrid", "unknown"] }
+      }
+    },
+    "ConfigurationSnapshot": {
+      "type": "object",
+      "required": ["snapshot_id", "taken_at", "platform", "interfaces", "routes", "rules", "firewall", "resolvers"],
+      "additionalProperties": false,
+      "properties": {
+        "snapshot_id": { "$ref": "#/$defs/Hash" },
+        "taken_at": { "$ref": "#/$defs/Timestamp" },
+        "platform": { "enum": ["linux", "windows", "macos"] },
+        "kernel_version": { "type": "string" },
+        "interfaces": { "type": "array", "items": { "$ref": "#/$defs/Interface" } },
+        "routes": { "type": "array", "items": { "type": "object" } },
+        "rules": { "type": "array", "items": { "type": "object" } },
+        "firewall": { "type": "object" },
+        "xfrm": { "type": "object" },
+        "resolvers": { "type": "array", "items": { "type": "object" } },
+        "proxies": { "type": "array", "items": { "type": "object" } },
+        "sysctl": { "type": "object", "additionalProperties": { "type": "string" } },
+        "unparsed_constructs": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "Evidence": {
+      "type": "object",
+      "required": ["evidence_id", "evidence_class", "producer", "producer_version", "time", "content"],
+      "additionalProperties": false,
+      "properties": {
+        "evidence_id": { "$ref": "#/$defs/EvidenceId" },
+        "evidence_class": { "$ref": "#/$defs/EvidenceClass" },
+        "producer": { "type": "string" },
+        "producer_version": { "$ref": "#/$defs/SchemaVersion" },
+        "time": { "$ref": "#/$defs/Timestamp" },
+        "input_evidence_ids": { "type": "array", "items": { "$ref": "#/$defs/EvidenceId" } },
+        "assumption_ids": { "type": "array", "items": { "$ref": "#/$defs/AssumptionId" } },
+        "source_event_sequences": { "type": "array", "items": { "type": "integer" } },
+        "content": { "type": "object" }
+      }
+    },
+    "Assertion": {
+      "type": "object",
+      "required": ["assertion_id", "kind", "key", "evidence_class", "validity", "evidence_ids", "producer"],
+      "additionalProperties": false,
+      "properties": {
+        "assertion_id": { "$ref": "#/$defs/AssertionId" },
+        "kind": { "type": "string" },
+        "key": { "$ref": "#/$defs/Hash" },
+        "subjects": { "type": "array", "items": { "$ref": "#/$defs/EntityId" } },
+        "objects": { "type": "array", "items": { "$ref": "#/$defs/EntityId" } },
+        "evidence_class": { "$ref": "#/$defs/EvidenceClass" },
+        "confidence": { "$ref": "#/$defs/Confidence" },
+        "validity": { "$ref": "#/$defs/Validity" },
+        "evidence_ids": { "type": "array", "items": { "$ref": "#/$defs/EvidenceId" }, "minItems": 1 },
+        "assumption_ids": { "type": "array", "items": { "$ref": "#/$defs/AssumptionId" } },
+        "producer": { "type": "string" },
+        "supersedes": { "$ref": "#/$defs/AssertionId" },
+        "content": { "type": "object" }
+      }
+    },
+    "VisibilityLimitation": {
+      "type": "object",
+      "required": ["id", "component", "scope", "reason", "started_at"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string" },
+        "component": { "type": "string" },
+        "scope": { "type": "string" },
+        "reason": { "enum": ["permission_denied", "unsupported_kernel", "collector_failed", "events_dropped", "load_shedding", "capacity_eviction", "encrypted", "platform_unavailable", "not_configured", "resource_bound"] },
+        "started_at": { "$ref": "#/$defs/Timestamp" },
+        "ended_at": { "$ref": "#/$defs/Timestamp" },
+        "dropped_count": { "type": "integer", "minimum": 0 },
+        "affected_requirements": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "Finding": {
+      "type": "object",
+      "required": ["schema_version", "finding_id", "detection_category", "detection_id", "detection_version", "affected_entities", "first_seen", "last_seen", "evidence_ids", "assumption_ids", "severity", "evidence_class", "explanation", "potential_impact", "known_limitations", "status"],
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": { "$ref": "#/$defs/SchemaVersion" },
+        "finding_id": { "$ref": "#/$defs/FindingId" },
+        "detection_category": { "enum": ["mitm", "dns", "tls", "vpn", "wireless", "attack_surface", "intrusion", "configuration", "exposure", "policy", "engine"] },
+        "detection_id": { "type": "string" },
+        "detection_version": { "$ref": "#/$defs/SchemaVersion" },
+        "affected_entities": { "type": "array", "items": { "$ref": "#/$defs/EntityId" }, "minItems": 1 },
+        "first_seen": { "$ref": "#/$defs/Timestamp" },
+        "last_seen": { "$ref": "#/$defs/Timestamp" },
+        "evidence_ids": { "type": "array", "items": { "$ref": "#/$defs/EvidenceId" }, "minItems": 1 },
+        "provenance_chain": { "type": "array", "items": { "type": "string" } },
+        "assumption_ids": { "type": "array", "items": { "$ref": "#/$defs/AssumptionId" } },
+        "severity": { "$ref": "#/$defs/Severity" },
+        "severity_overridden_by_rule": { "type": "string" },
+        "evidence_class": { "$ref": "#/$defs/EvidenceClass" },
+        "confidence": { "$ref": "#/$defs/Confidence" },
+        "explanation": { "type": "string" },
+        "potential_impact": { "type": "string" },
+        "known_limitations": { "type": "array", "items": { "oneOf": [{ "type": "string" }, { "$ref": "#/$defs/VisibilityLimitation" }] } },
+        "remediation_refs": { "type": "array", "items": { "type": "string" } },
+        "policy_rule_ids": { "type": "array", "items": { "type": "string" } },
+        "related_finding_ids": { "type": "array", "items": { "$ref": "#/$defs/FindingId" } },
+        "status": { "enum": ["active", "superseded", "expired", "invalidated", "resolved"] }
+      }
+    },
+    "Counterexample": {
+      "type": "object",
+      "required": ["kind", "witness"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "enum": ["observed_flow", "synthesized_header"] },
+        "witness": { "type": "object" },
+        "failure_state": { "type": "string" },
+        "trace": { "type": "array", "items": { "type": "object", "required": ["stage", "outcome"], "additionalProperties": false, "properties": { "stage": { "type": "string" }, "matched": { "type": "string" }, "outcome": { "type": "string" } } } },
+        "evidence_ids": { "type": "array", "items": { "$ref": "#/$defs/EvidenceId" } }
+      }
+    },
+    "VerificationResult": {
+      "type": "object",
+      "required": ["property_id", "model_id", "model_version", "result", "coverage", "assumption_ids", "duration_ms"],
+      "additionalProperties": false,
+      "properties": {
+        "property_id": { "type": "string" },
+        "policy_rule_id": { "type": "string" },
+        "model_id": { "type": "string" },
+        "model_version": { "$ref": "#/$defs/SchemaVersion" },
+        "snapshot_id": { "$ref": "#/$defs/Hash" },
+        "result": { "enum": ["holds", "violated", "unknown"] },
+        "coverage": {
+          "type": "object",
+          "required": ["complete"],
+          "additionalProperties": false,
+          "properties": {
+            "complete": { "type": "boolean" },
+            "unmodeled_constructs": { "type": "array", "items": { "type": "string" } },
+            "unknown_header_classes": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        "unknown_reason": { "enum": ["unmodeled_construct", "resource_bound", "timeout", "missing_snapshot_data"] },
+        "counterexamples": { "type": "array", "items": { "$ref": "#/$defs/Counterexample" } },
+        "assumption_ids": { "type": "array", "items": { "$ref": "#/$defs/AssumptionId" } },
+        "backend": { "enum": ["bdd_atomic_predicates", "smt_z3"] },
+        "duration_ms": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "RemediationProposal": {
+      "type": "object",
+      "required": ["proposal_id", "finding_ids", "reason", "expected_improvement", "affected_configuration", "side_effects", "change", "verification", "rollback", "requires_authorization"],
+      "additionalProperties": false,
+      "properties": {
+        "proposal_id": { "type": "string" },
+        "finding_ids": { "type": "array", "items": { "$ref": "#/$defs/FindingId" }, "minItems": 1 },
+        "reason": { "type": "string" },
+        "expected_improvement": { "type": "string" },
+        "affected_configuration": { "type": "array", "items": { "type": "string" } },
+        "side_effects": { "type": "array", "items": { "type": "string" } },
+        "change": { "type": "object" },
+        "verification": { "type": "array", "items": { "$ref": "#/$defs/VerificationResult" } },
+        "rollback": { "type": "object" },
+        "requires_authorization": { "const": true }
+      }
+    },
+    "PolicyIr": {
+      "type": "object",
+      "required": ["language_version", "policy_hash", "sets", "zones", "rules"],
+      "additionalProperties": false,
+      "properties": {
+        "language_version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+$" },
+        "policy_hash": { "$ref": "#/$defs/Hash" },
+        "sets": { "type": "object", "additionalProperties": { "type": "object", "required": ["type", "elements"], "additionalProperties": false, "properties": { "type": { "type": "string" }, "elements": { "type": "array" } } } },
+        "zones": { "type": "object" },
+        "rules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["rule_id", "policy_name", "kind", "priority", "modes", "payload"],
+            "additionalProperties": false,
+            "properties": {
+              "rule_id": { "type": "string" },
+              "policy_name": { "type": "string" },
+              "kind": { "enum": ["Requirement", "Prohibition", "Access", "FindingTrigger", "ConfigValue", "Assumption"] },
+              "priority": { "type": "integer" },
+              "modes": { "type": "array", "items": { "enum": ["observed", "modeled"] } },
+              "selector": { "type": "object" },
+              "payload": { "type": "object" },
+              "source_span": { "type": "object", "required": ["file", "start", "end"], "additionalProperties": false, "properties": { "file": { "type": "string" }, "start": { "type": "integer", "minimum": 0 }, "end": { "type": "integer", "minimum": 0 } } }
+            }
+          }
+        }
+      }
+    },
+    "VerificationEvidence": {
+      "type": "object",
+      "required": ["source_revision", "tree_hash", "dirty", "toolchain", "host", "config_hash", "profile", "gates", "started_at", "finished_at"],
+      "additionalProperties": false,
+      "properties": {
+        "source_revision": { "type": "string" },
+        "tree_hash": { "type": "string" },
+        "dirty": { "type": "boolean" },
+        "toolchain": { "type": "object" },
+        "host": { "type": "object" },
+        "config_hash": { "type": "string" },
+        "profile": { "enum": ["quick", "full", "lab", "release"] },
+        "gates": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["gate_id", "status"],
+            "additionalProperties": false,
+            "properties": {
+              "gate_id": { "type": "string" },
+              "status": { "enum": ["passed", "failed", "not_run", "error"] },
+              "command": { "type": "string" },
+              "exit_code": { "type": "integer" },
+              "duration_ms": { "type": "integer" },
+              "output_digest": { "type": "string" },
+              "metrics": { "type": "object" }
+            }
+          }
+        },
+        "started_at": { "type": "string", "format": "date-time" },
+        "finished_at": { "type": "string", "format": "date-time" },
+        "verifier_identity": { "type": "string" }
+      }
+    }
+  }
+}

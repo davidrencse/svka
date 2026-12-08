@@ -1,0 +1,18 @@
+id: ADR-0003
+title: Aya for eBPF programs and loading
+status: accepted
+applies_from: M11
+date: 2026-12-08
+recheck: Confirm current Aya release status, CO-RE support, and ring buffer API before acceptance.
+context: Event-driven attribution requires eBPF on Linux.
+decision: Use Aya for both kernel-side programs and userspace loading, with BTF-based relocation.
+justification: [Single language and build system, no libbpf C dependency or clang requirement at runtime, typed maps shared between kernel and user code]
+alternatives:
+  - {option: libbpf with libbpf-rs, rejected_because: requires C toolchain and clang for programs; remains the fallback if Aya lacks a needed program type}
+  - {option: BCC, rejected_because: runtime compilation and Python dependency}
+security: Programs are loaded only by collectord; verifier ensures memory safety of kernel side.
+performance: Ring buffer with in-kernel filtering by socket family and state.
+maintenance: Kernel version matrix testing in CI with virtme-ng or similar VM runners, to be validated.
+licensing: Aya is MIT/Apache-2.0; program license strings must be GPL-compatible where GPL helpers are used.
+tradeoffs: Smaller community than libbpf.
+reconsider_when: A required attach type or helper is unavailable in Aya for two consecutive releases.

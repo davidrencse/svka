@@ -1,0 +1,38 @@
+[workspace]
+resolver = "3"
+members = ["crates/svka-model", "xtask"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT OR Apache-2.0"
+authors = ["David Ren"]
+publish = false
+
+[workspace.dependencies]
+svka-model = { path = "crates/svka-model" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.157"
+blake3 = "1.8.9"
+yaml-rust2 = "0.13.2"
+jsonschema = { version = "0.65.0", default-features = false }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+unwrap_used = "deny"
+print_stderr = "allow"
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+
+[profile.release]
+codegen-units = 1
+lto = "thin"

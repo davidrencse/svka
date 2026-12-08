@@ -1,0 +1,43 @@
+flowchart TB
+  subgraph priv["svka-collectord, Windows service"]
+    ci["IP Helper: sockets with PID, routes, adapters, neighbors"]
+    ce["ETW: Kernel-Network, Kernel-Process, DNS-Client"]
+    cc["Firewall COM and WFP enumeration, NRPT, proxies"]
+    ck["Optional Npcap packet samples"]
+  end
+  subgraph unpriv["svkad, unprivileged Windows service"]
+    ipc["Named pipe receiver"]
+    norm["Normalization and validation"]
+    parse["Bounded parsers"]
+    trust["Certificate store reader"]
+    state["State model, single writer, epochs"]
+    an["Analyzers: path, exposure, mitm, dns, tls, vpn, wifi, surface, behavior"]
+    store["Assertion store"]
+    graph["Trust and exposure graph projection"]
+    pol["Policy evaluation"]
+    ver["Formal verification"]
+    fin["Findings and counterexamples"]
+    health["Health and visibility limitations"]
+    api["Local API named pipe"]
+  end
+  cli["svka CLI"]
+  ci --> ipc
+  ce --> ipc
+  cc --> ipc
+  ck --> ipc
+  ipc --> norm
+  norm <--> parse
+  trust --> norm
+  norm --> state
+  state -->|"snapshot N and delta"| an
+  an -->|"assertions"| store
+  store -->|"derive at N+1"| graph
+  store --> pol
+  graph --> pol
+  state -->|"config snapshot"| ver
+  ver --> pol
+  pol --> fin
+  store --> fin
+  health --> fin
+  fin --> api
+  api --> cli

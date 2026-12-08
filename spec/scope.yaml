@@ -1,0 +1,119 @@
+id: scope
+version: 0.1.0
+executive_summary:
+  - The engine is a local-first Rust system that builds a single evidence-carrying model of an endpoint's network environment and answers where traffic goes, who is positioned to see or alter it, what each party can read, whether configuration meets declared invariants, and what remains unknown.
+  - Its central contribution is an assertion store with typed evidence classes, from which a trust and exposure graph is derived by versioned rules, so every edge in the graph is traceable to observations and named assumptions.
+  - Initial target is Windows 11, using IP Helper for sockets, routes, and adapters, ETW for per-process connection and DNS events, COM and WFP enumeration for firewall state, and optional Npcap for packet-level indicators. Linux follows at M11 through the same adapter interface, then macOS, with an explicit capability matrix.
+  - Configuration verification models Windows routing and a documented subset of Windows Defender Firewall semantics as header-space transfer functions over BDDs, with Linux routing and nftables at M11, reporting unsupported constructs such as third-party WFP filters as coverage gaps rather than proofs.
+  - A typed policy language compiles to an intermediate representation evaluated both against live assertions and against the formal model.
+  - Development runs as a specification-driven software factory with deterministic verification gates producing signed, machine-readable evidence per change.
+problem_definition:
+  statement: An endpoint user has no unified, trustworthy, explainable account of where their traffic travels, which parties are positioned to observe or alter which attributes of it, whether their security configuration enforces their intent, and which of these questions cannot be answered from the endpoint.
+  gaps_in_existing_tools:
+    - Application firewalls attribute flows to processes but do not model observers, encryption boundaries, or what each intermediary can read.
+    - Network monitors and IDS model traffic at a capture point, not the endpoint's trust dependencies, and rarely represent their own blind spots.
+    - Network verification systems reason about data-plane configuration of routers, not about a single endpoint's routing, firewall, VPN, and DNS stack combined with live attribution.
+    - Leak test websites provide point-in-time external observations without counterexamples or failure-mode reasoning.
+    - None separates observation, inference, potential exposure, and formal verification into distinct, enforced epistemic classes.
+non_goals:
+  - Unbounded or unencrypted storage of traffic contents.
+  - Decryption by interception, by installing trust anchors, or by any means other than session keys exported by the endpoint's own applications.
+  - Decryption of other people's traffic.
+  - Malware analysis, file scanning, or general endpoint detection and response beyond network behavior.
+  - Network-wide monitoring of hosts other than the endpoint.
+  - Offensive testing features such as spoofing, injection, deauthentication, or credential capture.
+  - Cloud backends, telemetry aggregation services, or fleet management in initial milestones.
+  - Proving absence of passive upstream surveillance.
+  - Replacing an operating-system firewall as the primary enforcement point.
+  - A machine-learning anomaly detector.
+assumptions:
+  - id: A-01
+    statement: The engine binaries and the kernel of the endpoint are not compromised at engine start. A kernel-level adversary can falsify all telemetry; this is a fundamental limitation, not a mitigable risk.
+  - id: A-02
+    statement: The user who installs the engine is authorized to monitor the endpoint and any network on which active probing is enabled.
+  - id: A-03
+    statement: The system clock may jump; monotonic clocks are reliable within a boot.
+  - id: A-04
+    statement: Linux kernel 5.15 or newer with BTF is the minimum target for the eBPF collector. Older kernels run in degraded netlink and procfs mode.
+  - id: A-05
+    statement: External intelligence such as ASN mappings or known DoH endpoints is optional, signed, and versioned, and its absence degrades results to Unknown rather than failing.
+constraints:
+  - id: K-01
+    statement: The development workstation and first target is Windows 11 Home. Hyper-V is unavailable and the owner declined other hypervisors, so the laboratory runs on disposable GitHub runners (ADR-0018). Development needs the Rust MSVC toolchain and Visual Studio Build Tools.
+  - id: K-02
+    statement: No Markdown or comments in the repository. Tools that expect such files are listed in repository#format_conflicts.
+  - id: K-03
+    statement: No database, broker, or network service dependency.
+challenged_assumptions:
+  - original: The architecture is a linear pipeline from collectors to graph to analyzers to evidence correlation to policy.
+    revision: Analyzers and the graph would form a cycle if analyzers both read the graph and write edges into it. Revision makes the assertion store the single write target. The trust graph is a materialized projection of the assertion store computed by versioned derivation rules. Analyzers read the state model and graph snapshot of epoch N and write assertions that become visible at epoch N+1. Evidence correlation is not a stage after analyzers; it is the store's insertion logic.
+    diagram_ref: diagrams/high-level-architecture.mmd
+  - original: Policy evaluation is downstream of detection.
+    revision: Policies have two roles. Their configuration parts (thresholds, trusted sets, approved resolvers) are compiled first and flow into analyzers as control input. Their requirement and invariant parts are evaluated after assertions. These are separate control-flow edges.
+  - original: Passive capture can evaluate TLS certificate chains.
+    revision: TLS 1.3 encrypts the server certificate. Passive collection yields ClientHello metadata including SNI unless ECH is used, ServerHello version and cipher, and TLS 1.2 certificates only. Chain evaluation for TLS 1.3 requires either application cooperation or an explicitly authorized active validation connection by the engine.
+  - original: Traceroute reveals the path.
+    revision: Traceroute measures the forward path of probe packets at one instant for one flow hash and protocol. Results are recorded as actively measured path evidence for that probe tuple only, never as the path of other flows.
+  - original: DNS security can be assessed by watching port 53.
+    revision: Applications using DoH or DoT bypass the OS resolver. Port-53 monitoring sees only plaintext DNS. Encrypted application DNS is detected by destination matching against a signed list of known encrypted-resolver endpoints and recorded as application-managed resolution with unknown query content.
+  - original: Formal verification of the endpoint network configuration.
+    revision: Only the forwarding and filtering semantics that are fully modeled can be verified. On Windows, third-party WFP filters, VPN client logic, and userspace proxies are outside the model; on Linux, socket-mark routing, eBPF network hooks, and unsupported nftables expressions are. Their presence produces a coverage gap.
+  - original: A unified Tauri dashboard.
+    revision: Deferred. CLI and local API cover every requirement. A dashboard adds a WebView attack surface to a security tool and is optional after M9.
+contradictions_identified:
+  - between: [Requirement for documentation of public interfaces, Prohibition of comments and Markdown]
+    resolution: Interfaces are documented by spec/architecture.yaml contracts and JSON Schemas. Rust missing_docs lint is disabled and replaced by a gate that checks every public item in a crate's API manifest maps to a contract element.
+  - between: [Continuous monitoring of DNS content, Privacy-preserving metadata-only collection]
+    resolution: Query names are retained in memory within the bounded window needed for detection and are hashed with a per-install key in any persisted baseline unless the user opts in to cleartext retention.
+  - between: [Determinism, Statistical detection and sampling]
+    resolution: Statistical detectors use deterministic algorithms over event-time windows. Sampling, when enabled under load, uses a seeded hash of the flow key so the same input yields the same sample, and every sampled-out event is counted.
+  - between: [Active validation for TLS and paths, Local-first non-disclosure]
+    resolution: Active validation contacts third parties and reveals the endpoint's interest in a destination. It is disabled by default, scoped per destination by policy, and each run records what was disclosed to whom.
+resolved_decisions:
+  - id: UD-001
+    question: Project name.
+    decision: svka
+    decided_by: owner
+    date: 2026-12-08
+    history: [Myrage, svka]
+    follow_up: No formal trademark clearance. A web search on 2026-12-08 found no software product named svka; nearest names were SVK, an inactive version control system, and unrelated SVK and SVA companies.
+  - id: UD-002
+    question: License.
+    decision: Userspace crates MIT OR Apache-2.0. The svka-ebpf crate GPL-2.0-only OR MIT with the ELF license section string Dual MIT/GPL.
+    decided_by: owner delegated to research
+    date: 2026-12-08
+    decision_ref: ADR-0016
+  - id: UD-003
+    question: Second platform after Linux.
+    decision: Windows, then promoted to first platform ahead of Linux by ADR-0017
+    decided_by: owner
+    date: 2026-12-08
+  - id: UD-004
+    question: DNS names in persisted baselines.
+    decision: Always stored as HMAC-SHA256 under a per-install secret. No cleartext option.
+    decided_by: owner
+    date: 2026-12-08
+  - id: UD-005
+    question: Source and signing authority for optional intelligence datasets.
+    owner_input: The owner suggested the home router or ISP.
+    decision: Router and ISP rejected because they are observers svka evaluates. Datasets are built by the project from public sources, signed by the project, shipped with releases, and updated only by explicit user command.
+    status: confirmed by the owner on 2026-12-08
+    datasets:
+      - id: DS-ASN
+        purpose: Map remote addresses to autonomous systems and operator names for inferred upstream path and observer naming.
+        primary_source: IPtoASN (iptoasn.com), IPv4 and IPv6 TSV with ASN, country, and AS name, updated hourly upstream.
+        primary_license: Reported as PDDL 1.0 public domain dedication by redistributors; must be confirmed on iptoasn.com before first use.
+        cross_check_source: RouteViews MRT RIB dumps (RFC 6396) parsed by the dataset builder to derive origin AS per prefix; terms of use to be confirmed on routeviews.org.
+        rejected: [CAIDA routeviews-prefix2as because its Acceptable Use Agreement terms were not verified to permit redistribution, commercial IP-geolocation databases because of license and redistribution limits]
+        evidence_class_of_use: inferred
+        caveats: [Multi-origin prefixes are kept as sets, never collapsed to one AS, An AS mapping says who announces a prefix, not who physically carries traffic]
+      - id: DS-ENCDNS
+        purpose: Recognize application-managed encrypted DNS (DoH, DoT, DoQ) by destination for FR-DNS-03.
+        primary_source: A project-curated list of major public encrypted-resolver endpoints taken from each provider's own documentation, stored in the repository as YAML.
+        secondary_source: DNSCrypt public-resolvers v3 list, which the DNSCrypt project publishes with minisign signatures that the builder verifies before import.
+        secondary_license: Not confirmed; must be checked in the dnscrypt-resolvers repository before import.
+        evidence_class_of_use: inferred
+    signing: minisign with a project dataset key held offline by the owner, distinct from the release signing key.
+    build: A reproducible dataset builder in xtask downloads pinned upstream snapshots, verifies upstream signatures where provided, normalizes to a versioned svka schema, and records source URLs, retrieval time, and upstream hashes in the dataset manifest.
+    distribution: Bundled in each release and fetched otherwise only via svka data update, which verifies the signature and refuses downgrades.
+    milestone: M8

@@ -1,0 +1,21 @@
+flowchart LR
+  p0["p0 endpoint process"]
+  p1["p1 link and AP"]
+  p2["p2 gateway"]
+  p3["p3 access network"]
+  p4["p4 VPN exit"]
+  p5["p5 transit to destination"]
+  p6["p6 destination service"]
+  p0 --> p1 --> p2 --> p3 --> p4 --> p5 --> p6
+  subgraph L1["Layer wireguard: start p0, end p4, keys endpoint and VPN"]
+    w1["protects inner IPs, ports, SNI, DNS, payload"]
+  end
+  subgraph L2["Layer tls13: start p0, end p6, keys endpoint and service"]
+    t1["protects certificate, HTTP, payload, credentials"]
+  end
+  r1["p1 to p3 read: outer IPs, tunnel port, sizes, timing"]
+  r2["p4 and p5 read: dst IP, port, SNI, ALPN, sizes, timing"]
+  r3["p6 reads all of its own session"]
+  p1 -.-> r1
+  p4 -.-> r2
+  p6 -.-> r3

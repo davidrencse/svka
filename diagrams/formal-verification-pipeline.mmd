@@ -1,0 +1,16 @@
+flowchart LR
+  snap["ConfigurationSnapshot"] --> build["Build stage model: rules, routes, nftables subset, xfrm"]
+  build --> gaps["Opaque predicates for unsupported constructs"]
+  build --> enc["Encode matches as BDDs"]
+  enc --> atoms["Atomic predicates"]
+  atoms --> fwd["Per-atom forwarding outcome"]
+  fail["Declared failure scenarios"] --> build
+  prop["Compiled properties"] --> chk["Property check as atom set operations"]
+  fwd --> chk
+  gaps --> cov["Coverage accounting"]
+  chk --> cov
+  cov --> res{"Result"}
+  res -->|"holds, complete"| ok["formally_verified holds"]
+  res -->|"violated"| cex["Counterexample: minimal header plus trace"]
+  res -->|"depends on opaque or bound hit"| unk["unknown with gaps"]
+  fwd --> diff["Differential test vs kernel in lab"]

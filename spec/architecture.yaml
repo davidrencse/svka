@@ -1,0 +1,313 @@
+id: architecture
+version: 0.1.0
+style: Staged pipeline with a single-writer state model, an append-only assertion store as the only analysis write target, and epoch-versioned immutable snapshots read by analyzers. No async runtime in the core.
+platform_order: Windows 11 first (ADR-0017), Linux second at M11, macOS future. All components except collectors, IPC transport, and the formal configuration model are platform-independent.
+deployment_modes:
+  - id: DM-ONESHOT
+    milestone: M1
+    description: The svka binary runs collectors, normalization, state, analyzers, and rendering in one process for a single snapshot. Run from an elevated terminal for full visibility; as a standard user it runs with reduced visibility and reports exactly what it could not see.
+  - id: DM-SERVICE
+    milestone: M2
+    description: svka-collectord is a Windows service holding the collector privileges. svkad is a separate Windows service running all analysis under a privilege-free virtual service account. The svka CLI talks to svkad over a named pipe.
+  - id: DM-REPLAY
+    milestone: M1
+    description: Any pipeline from normalization onward consumes a recorded event file instead of collectors. Used for determinism, regression, and lab evaluation, and runs on any platform.
+process_model:
+  svka-collectord:
+    privilege: see security#privileges.windows
+    components: [C-WIN-IPHLP, C-WIN-PROC, C-WIN-ETW, C-WIN-CONFIG, C-WIN-PKT, C-WIN-WLAN, C-IPC]
+    parses_untrusted_input: Only fixed-layout Win32 structures returned by OS APIs and ETW events decoded against their published manifests. Packet bytes from the optional Npcap collector are forwarded unparsed with a snap length bound.
+  svkad:
+    privilege: virtual service account NT SERVICE\svkad with no privileges and a write-restricted token; a parser sandbox in an AppContainer is evaluated at M3.
+    components: [C-IPC, C-NORMALIZE, C-PARSE, C-CAPTURE, C-DECRYPT, C-WIN-TRUST, C-STATE, C-ASSERT, C-GRAPH, C-AN-*, C-POLICY, C-VERIFY, C-FINDINGS, C-HEALTH, C-JOURNAL, C-API, C-PLUGIN]
+  svka:
+    privilege: invoking user
+    components: [C-CLI]
+  svka-active:
+    privilege: unprivileged, separate process, network access only to policy-authorized targets
+    components: [C-ACTIVE]
+data_flow:
+  - collectors -> C-IPC -> C-NORMALIZE
+  - C-NORMALIZE -> C-PARSE for packet-bearing events -> C-NORMALIZE
+  - C-NORMALIZE -> C-STATE as validated NormalizedEvent batches
+  - C-STATE -> epoch snapshot plus StateDelta
+  - epoch snapshot plus StateDelta -> analyzers
+  - analyzers -> C-ASSERT as AssertionBatch
+  - C-ASSERT -> C-GRAPH derivation at next epoch
+  - C-ASSERT plus C-GRAPH -> C-POLICY requirement evaluation
+  - C-STATE configuration snapshot -> C-VERIFY model build -> C-POLICY invariant evaluation
+  - C-POLICY violations plus analyzer findings-candidates -> C-FINDINGS
+  - C-FINDINGS -> C-API, C-CLI, C-JOURNAL, sinks
+control_flow:
+  - C-POLICY compiles policy files at start and on change; emits CompiledPolicy containing ConfigurationSection (trusted sets, thresholds, approvals) and RuleSection (requirements, invariants, responses).
+  - ConfigurationSection is distributed to analyzers and collectors (collector filters) as an immutable Arc before the next epoch.
+  - C-HEALTH supervises collectors and analyzers, applies restart policy, and switches load-shedding level.
+  - Epoch clock advances on batch boundary or tick, whichever first; analyzers for epoch N must complete or be marked timed out before N+2 begins.
+  - Verification runs are triggered by configuration-change deltas, coalesced, and cancelled on newer changes.
+epochs:
+  definition: An epoch is a monotonically increasing u64 assigned by C-STATE to each committed batch. Snapshot(N) is immutable and shared via atomic pointer swap.
+  visibility_rule: Assertions written while processing epoch N are visible to graph derivation and policy at epoch N+1. This removes the analyzer-graph cycle and makes ordering deterministic.
+  tick_default_ms: 250
+components:
+  - id: C-MODEL
+    crate: svka-model
+    responsibilities: [Canonical domain types, identifiers, evidence classes, time types, schema version constants]
+    interfaces: [EntityId, FlowKey, ProcessIdentity, Timestamp, EvidenceClass, Confidence, Severity, Assertion, Finding, VisibilityLimitation]
+    dependencies: [serde, serde_json, blake3]
+    netns_id_semantics: Linux network namespace inode, or Windows network compartment id
+    state: none
+    tests: [JSON Schema conformance per type, property round-trip, determinism of id derivation]
+    acceptance: Every type in spec/schemas/core.schema.json has a Rust counterpart and passes round-trip and schema validation tests.
+  - id: C-WIN-IPHLP
+    crate: svka-collect-windows
+    platform: windows
+    milestone: M1
+    responsibilities: [TCP and UDP endpoint tables with owning PID for IPv4 and IPv6 via GetExtendedTcpTable and GetExtendedUdpTable, adapters with addresses, gateways, DNS servers, DHCP server, interface type and tunnel type via GetAdaptersAddresses, routes via GetIpForwardTable2, interface metrics via GetIpInterfaceTable, neighbors via GetIpNetTable2, change notifications via NotifyRouteChange2, NotifyIpInterfaceChange, NotifyUnicastIpAddressChange]
+    neighbor_changes: No neighbor change notification API is assumed; the neighbor table is polled every 2 s by default, a status to verify at M1.
+    outputs: RawEvent variants Socket, Adapter, Address, Route, Interface, Neighbor, ResyncRequired
+    interfaces: Collector trait
+    concurrency: snapshot calls on the collector thread; notification callbacks only enqueue a resync marker for the affected table
+    failure: ERROR_INSUFFICIENT_BUFFER handled by bounded retry with growth cap; access errors produce VisibilityLimitation and continue
+    acceptance: S-WIN-BASE-01 snapshot equals ground truth from PowerShell Get-NetTCPConnection, Get-NetUDPEndpoint, Get-NetRoute, Get-NetNeighbor, Get-NetIPConfiguration captured at the same instant.
+  - id: C-WIN-PROC
+    crate: svka-collect-windows
+    platform: windows
+    milestone: M1
+    responsibilities: [Process identity (boot_id, pid, creation_time) via OpenProcess with PROCESS_QUERY_LIMITED_INFORMATION and GetProcessTimes, image path via QueryFullProcessImageNameW, parent pid via Toolhelp32 snapshot, user SID via process token, service names via the service control manager, Authenticode signer computed lazily under a budget]
+    outputs: ProcessObserved, SocketOwnership with method platform_api
+    failure: Access denied for protected processes yields a process entity with unknown path and the reason; a vanished pid yields unknown ownership with reason process_exited_during_scan
+    acceptance: S-WIN-ATTR-01 thresholds.
+  - id: C-WIN-ETW
+    crate: svka-collect-windows
+    platform: windows
+    milestone: M2
+    responsibilities: [Real-time ETW sessions for Microsoft-Windows-DNS-Client (event 3008 query completion with process id and results), Microsoft-Windows-Kernel-Network (TCP and UDP connect, accept, send, receive, disconnect with process id), Microsoft-Windows-Kernel-Process (process start and stop for lineage and short-lived processes)]
+    event_id_status: DNS-Client event 3008 fields are documented by multiple independent tools; Kernel-Network event ids and fields must be verified against the provider manifest on the minimum Windows build before acceptance.
+    known_caveats: [DNS-Client events only cover resolution through the Windows DNS Client service; applications using their own DoH or raw sockets are visible only as network flows, The DNS-Client answer list must be read from answer-section records only because additional-section records have been reported to appear in results]
+    privileges: Administrators or Performance Log Users group membership to start real-time sessions
+    failure: EventsLost and BuffersLost from session statistics are reported each tick as drops
+    acceptance: S-WIN-ATTR-02 and S-WIN-DNS-01.
+  - id: C-WIN-CONFIG
+    crate: svka-collect-windows
+    platform: windows
+    milestone: M1
+    responsibilities: [Windows Defender Firewall profiles and rules via the INetFwPolicy2 COM interface, third-party WFP filters via FwpmFilterEnum0 when elevated, Name Resolution Policy Table, per-server DNS-over-HTTPS settings, hosts file, WinHTTP proxy via WinHttpGetDefaultProxyConfiguration, per-user WinINet proxy and PAC settings, IP forwarding and ICMP redirect settings]
+    failure: WFP enumeration without elevation yields a VisibilityLimitation on firewall completeness, which makes modeled-mode verification unknown
+  - id: C-WIN-TRUST
+    crate: svka-collect-windows
+    platform: windows
+    milestone: M3
+    responsibilities: [Enumerate Root and intermediate certificate stores for LocalMachine, CurrentUser, Group Policy and Enterprise locations via CertOpenStore, and read the Microsoft trusted root certificate trust list cached by Windows]
+    note: Windows installs Microsoft-program roots on demand, so a root appearing after the baseline is common and benign when it is listed in the Microsoft root trust list. D-ROOT-01 treats that as its benign check.
+    privilege: none for reading; runs in svkad
+  - id: C-WIN-PKT
+    crate: svka-collect-windows
+    platform: windows
+    milestone: M3
+    optional: true
+    responsibilities: [Packet metadata for ARP, NDP and RA, DHCP, DNS, ICMP redirect, and first payload packets on 443 through a user-installed Npcap driver with BPF filters and snap length caps]
+    rule: svka never bundles or installs Npcap. When absent, dependent indicators are unavailable and reported as visibility limitations.
+    process: Runs as the helper svka-capture.exe, the only binary linked against wpcap.dll, started by svka-collectord when Npcap is detected (ADR-0021). Captures the Npcap loopback adapter as well when present.
+  - id: C-WIN-WLAN
+    crate: svka-collect-windows
+    platform: windows
+    milestone: M4
+    responsibilities: [Native Wifi WlanQueryInterface current connection with SSID, BSSID, authentication and cipher, WlanGetNetworkBssList scan results]
+    note: Recent Windows versions gate SSID and BSSID access behind location privacy settings; the collector detects and reports this state. To verify at M4.
+  - id: C-IPC
+    crate: svka-ipc
+    responsibilities: [Length-prefixed framed protocol between collectord and svkad; versioned handshake; peer identity check]
+    interfaces: [Frame, Hello, CollectorBatch, HealthReport, Ack]
+    transport_windows: named pipe \\.\pipe\svka-collector with a DACL granting access only to the svkad service SID; the server checks the client with GetNamedPipeClientProcessId and the client token SID
+    transport_linux: Unix domain socket with SO_PEERCRED check, at M11
+    security: max frame size 1 MiB; version or build id mismatch closes the connection
+    concurrency: one reader thread; bounded channel to C-NORMALIZE with capacity from performance.yaml
+  - id: C-LINUX-GROUP
+    description: Linux collectors below are retained for M11 and are not built before then.
+  - id: C-COLLECT-NETLINK
+    crate: svka-collect-linux
+    platform: linux
+    milestone_override: M11
+    responsibilities: [Dump and subscribe links, addresses, routes, rules, neighbors via rtnetlink, sock_diag INET_DIAG dumps, nftables ruleset via nf_tables netlink, xfrm state and policy, conntrack]
+    inputs: kernel netlink sockets
+    outputs: RawEvent variants Link, Addr, Route, Rule, Neigh, SockDiag, NftRuleset, Xfrm, Conntrack, plus ResyncRequired on ENOBUFS
+    interfaces: Collector trait
+    state: per-subscription sequence numbers
+    concurrency: one thread per netlink socket group, blocking recv with timeout and stop token
+    memory: receive buffer bounded; dumps streamed, never fully buffered beyond one message batch
+    failure: ENOBUFS triggers ResyncRequired and a full redump; permission errors produce VisibilityLimitation and continue
+    security: netlink attribute parsing uses length-checked iteration; unknown attributes ignored and counted
+    budget_ref: performance#collectors
+    acceptance: Lab scenario S-BASE-01 snapshot equals ground truth from ip -j outputs for links, addresses, routes, rules, neighbors.
+  - id: C-COLLECT-PROC
+    crate: svka-collect-linux
+    platform: linux
+    milestone_override: M11
+    responsibilities: [Map socket inodes to processes from /proc/<pid>/fd, read process identity fields, cgroup, namespace inode ids, executable path]
+    outputs: ProcessObserved, SocketOwnership with method procfs_scan
+    failure: Races are expected; a vanished pid yields an Unknown ownership with reason process_exited_during_scan
+    acceptance: Attribution precision 1.0 and recall at least 0.99 for long-lived sockets in S-ATTR-01.
+  - id: C-COLLECT-EBPF
+    crate: svka-collect-linux
+    platform: linux
+    milestone_override: M11 with programs in svka-ebpf
+    responsibilities: [Socket lifecycle and connect, accept, close events with pid, tgid, start time, uid, cgroup id, netns cookie, socket cookie, five-tuple; exec and exit events for lineage]
+    attach_points_proposed: [tracepoint sock:inet_sock_set_state, cgroup/connect4 and connect6 and sendmsg4 and sendmsg6, tracepoint sched:sched_process_exec, tracepoint sched:sched_process_exit, fentry or kprobe on udp send paths where tracepoints are absent]
+    attach_points_status: proposed; each must be validated against the minimum kernel in the lab before acceptance
+    outputs: fixed-layout records via BPF ring buffer
+    failure: Ring buffer full increments an in-kernel drop counter per CPU, read and reported each tick
+    acceptance: S-ATTR-02 short-lived process connections attributed with recall at least 0.99 under 200 connections per second.
+  - id: C-COLLECT-PKT
+    crate: svka-collect-linux
+    platform: linux
+    milestone_override: M11
+    responsibilities: [AF_PACKET capture with in-kernel classic BPF filter for ARP, NDP and RA, DHCP, DNS on 53 and 5353, ICMP redirect, TCP and UDP first payload packets to 443 for ClientHello]
+    outputs: PacketSample with interface, direction, timestamp, captured length capped at snaplen 512 except DNS capped at 1500
+    security: No parsing in collectord; samples are forwarded opaque
+    privacy: Payload bytes beyond protocol headers are discarded by C-PARSE after metadata extraction; samples never persisted
+  - id: C-COLLECT-TRUST
+    crate: svka-collect-linux
+    platform: linux
+    milestone_override: M11
+    responsibilities: [Enumerate system trust anchors from distribution bundles and anchor directories, and known application stores declared in platform adapter configuration]
+    privilege: none required
+  - id: C-COLLECT-WIFI
+    crate: svka-collect-linux
+    platform: linux
+    milestone_override: M11
+    responsibilities: [nl80211 station and scan result metadata where permitted]
+    milestone: M8
+  - id: C-NORMALIZE
+    crate: svka-normalize
+    responsibilities: [Validate raw events against invariants, assign sequence numbers, attach boot id and clock pairs, deduplicate dump-versus-event overlaps, convert to NormalizedEvent]
+    outputs: NormalizedEvent batches and Rejection counters
+    failure: Invalid events are rejected with reason codes and never repaired silently
+    tests: [proptest invariants, fuzz on IPC frames]
+  - id: C-PARSE
+    crate: svka-parse
+    responsibilities: [Memory-safe, bounded, allocation-limited parsing of ARP, NDP, DHCPv4, DHCPv6, DNS, TLS ClientHello and ServerHello, QUIC Initial header and ClientHello after Initial key derivation]
+    note_on_quic: QUIC Initial packets are protected with keys derived from the connection id defined in RFC 9001, so the ClientHello is recoverable by any on-path observer and by this parser. This is an observable exposure, not decryption of protected traffic.
+    security: Each parser has a fuzz target and a maximum allocation; parse errors are counted by kind
+    output: ParsedMetadata with payload slices discarded
+  - id: C-CAPTURE
+    crate: svka-capture
+    milestone: M3
+    optional: true
+    responsibilities: [Receive full packets from C-WIN-PKT when content capture is enabled, write pcapng blocks into encrypted rolling segments, index segments by time and flow key, enforce size and age caps, ingest key log lines into the encrypted store]
+    spec_ref: security#privacy.content_capture
+    failure: Disk full or cap reached deletes oldest segments first and records a visibility limitation if a segment had to be dropped before its age cap
+    acceptance: S-CAPTURE-01
+  - id: C-DECRYPT
+    crate: svka-decrypt
+    milestone: M4
+    optional: true
+    decision_ref: ADR-0021
+    responsibilities: [Reassemble TCP streams and QUIC packets for selected flows, derive traffic keys from NSS key log secrets for TLS 1.2, TLS 1.3, and QUIC, decrypt records, hand application data to sandboxed HTTP/1.1, HTTP/2, and HTTP/3 metadata parsers, mask credential-bearing values by default]
+    runs: on demand for svka contents queries and in bounded background batches for C-AN-CONTENT; decrypted data is held in memory only
+    acceptance: S-KEYLOG-01
+  - id: C-AN-CONTENT
+    crate: svka-analyze with module content
+    milestone: M8
+    responsibilities: [Per-application summaries of what was sent to each destination from decrypted flows, plaintext credential detection, new data categories per destination relative to baseline]
+  - id: C-STATE
+    crate: svka-state
+    responsibilities: [Single-writer unified state model, flow reconstruction, attribution resolution, entity identity derivation, epoch publication]
+    interfaces: [StateSnapshot, StateDelta, EpochView]
+    state: owns all live entity tables with bounded capacities and LRU or TTL eviction per table
+    concurrency: one writer thread; readers via atomic pointer swap of Arc snapshots; structural sharing via persistent maps
+    failure: Capacity overflow evicts per policy and emits VisibilityLimitation with scope and count
+    acceptance: Replay of recorded event streams produces identical snapshots across runs and platforms.
+  - id: C-ASSERT
+    crate: svka-assert
+    responsibilities: [Append-only assertion store, evidence registry, deduplication by assertion key, supersession, expiration, invalidation on source retraction, provenance graph]
+    interfaces: [AssertionBatch, AssertionKey, AssertionQuery, ProvenanceChain]
+    invariants: [No assertion's evidence class exceeds the maximum permitted by evidence-model#promotion_rules for its inputs, Supersession never deletes; it closes validity intervals]
+  - id: C-GRAPH
+    crate: svka-graph
+    responsibilities: [Derive trust and exposure graph from assertions via versioned derivation rules, answer reachability, exposure propagation, dependency, and attack path queries]
+    spec_ref: trust-graph
+  - id: C-PATH
+    crate: svka-analyze with module path
+    responsibilities: [Kernel-equivalent forwarding decision for the modeled subset, path explanations with segment classes]
+  - id: C-AN-EXPOSURE
+    crate: svka-analyze with module exposure
+    spec_ref: exposure-model
+  - id: C-AN-MITM
+    crate: svka-analyze with module mitm
+    spec_ref: detections
+  - id: C-AN-DNS
+    crate: svka-analyze with module dns
+  - id: C-AN-TLS
+    crate: svka-analyze with module tls
+  - id: C-AN-VPN
+    crate: svka-analyze with module vpn
+  - id: C-AN-SURFACE
+    crate: svka-analyze with module surface
+  - id: C-AN-IDS
+    crate: svka-analyze with module behavior
+  - id: C-AN-WIFI
+    crate: svka-analyze with module wifi
+  - id: C-POLICY
+    crate: svka-policy
+    responsibilities: [Lexer, parser, name resolution, type checking, IR lowering, conflict detection, evaluation, diagnostics]
+    spec_ref: policy-language
+  - id: C-VERIFY
+    crate: svka-verify
+    responsibilities: [Configuration model construction from snapshot, BDD header-space encoding, atomic predicate computation, property checking, counterexample synthesis, coverage accounting]
+    spec_ref: formal-verification
+  - id: C-FINDINGS
+    crate: svka-findings
+    responsibilities: [Build findings from violations and detection candidates, stable finding ids, deduplication, ordering, rendering for human and machine outputs, explain]
+  - id: C-HEALTH
+    crate: svka-health
+    responsibilities: [Collector supervision, restart with bounded exponential backoff, load-shedding level control, drop and rejection accounting, visibility limitation registry]
+  - id: C-JOURNAL
+    crate: svka-journal
+    responsibilities: [Optional append-only JSON Lines journal of findings and baseline snapshots with per-record hash chaining, retention, and deletion]
+  - id: C-API
+    crate: svka-daemon
+    responsibilities: [Local API over Unix domain socket with JSON request and JSON Lines streaming responses; peer credential authorization by group]
+  - id: C-CLI
+    crate: svka-cli
+    responsibilities: [Command surface, output modes, one-shot pipeline in DM-ONESHOT]
+    commands_m1: [inspect, connections, routes, interfaces, listening, dns, firewall, findings, explain, health, replay]
+    commands_later: [capture status, capture purge, capture export, contents, sent, exposure, observers, trust, topology, verify, policy]
+  - id: C-ACTIVE
+    crate: svka-active
+    milestone: M8
+    responsibilities: [Authorized TLS validation connections, Paris-style probes, disclosure records]
+  - id: C-PLUGIN
+    crate: svka-plugin
+    milestone: M9
+    spec_ref: security#plugins
+  - id: C-REMEDIATE
+    crate: svka-remediate
+    milestone: M10
+  - id: C-ENFORCE
+    crate: svka-enforce
+    milestone: M10
+    responsibilities: [Apply authorized nftables changes in a dedicated table with atomic transactions, dead-man timer rollback, emergency override]
+  - id: C-ADAPTER-LINUX
+    crate: svka-collect-linux
+    milestone: M11
+    responsibilities: [Linux collectors C-COLLECT-NETLINK, C-COLLECT-PROC, C-COLLECT-EBPF, C-COLLECT-PKT, C-COLLECT-TRUST, C-COLLECT-WIFI and the Linux formal model]
+  - id: C-LAB
+    crate: svka-lab
+    responsibilities: [Build namespace topologies from lab.yaml, run scenarios, record event streams, compute metrics against ground truth]
+  - id: C-XTASK
+    crate: xtask
+    responsibilities: [Unified verification entry point; see factory#verification]
+core_traits:
+  Collector: [descriptor returns CollectorDescriptor with id, version, visibility_contract, required_privileges; snapshot writes to EventSink; run loops until StopToken with bounded blocking]
+  PlatformAdapter: [capabilities returns CapabilityReport; collectors returns the enabled Collector set for the granted privileges]
+  Analyzer: [descriptor returns id, version, consumes delta kinds, produces assertion kinds, assumptions; analyze takes EpochView, StateDelta, ConfigurationSection and writes AssertionBatch; must be deterministic and must not perform I/O]
+  DerivationRule: [id, version, input assertion kinds, output edge kinds, evidence class mapping]
+  VerificationBackend: [supported semantics declaration; check takes Model and Property and returns VerificationResult with coverage]
+  OutputSink: [accepts Finding and HealthReport streams with backpressure]
+dependency_rules:
+  - svka-model depends on nothing in the workspace.
+  - Analyzer modules depend on svka-model, svka-state read API, and svka-assert write API only.
+  - No crate depends on svka-cli, svka-daemon, or svka-lab.
+  - Platform crates (svka-collect-windows, svka-collect-linux) are depended on only by svka-cli and svka-daemon.
+  - Core crates must compile and pass tests on both x86_64-pc-windows-msvc and x86_64-unknown-linux-gnu from M1 onward, enforced in CI.
+  - These rules are enforced by the architecture gate in factory#verification.

@@ -1,0 +1,123 @@
+id: svka-index
+version: 0.1.0
+spec_version: 0.1.0
+status: draft-for-review
+project:
+  name: svka
+  crate_prefix: svka
+  classification: Extensible Endpoint Network Security, Trust Analysis, Exposure Assessment, and Configuration Verification Engine
+  binary_names:
+    cli: svka
+    unprivileged_daemon: svkad
+    privileged_collector: svka-collectord
+discovery:
+  rule: Agents load this index first, then only the documents whose topics intersect their task. No document duplicates another; cross-references use document id plus element id.
+  documents:
+    - id: constitution
+      path: spec/constitution.yaml
+      topics: [principles, prohibitions, oversight, evidence-semantics-summary]
+      load_when: always
+    - id: ontology
+      path: spec/ontology.yaml
+      topics: [terminology, semantics]
+      load_when: always
+    - id: scope
+      path: spec/scope.yaml
+      topics: [executive-summary, problem, non-goals, assumptions, constraints, challenged-assumptions, unresolved-decisions]
+      load_when: planning or architecture work
+    - id: research
+      path: spec/research.yaml
+      topics: [competitive-analysis, standards, literature, attack-techniques]
+      load_when: architecture or detection design
+    - id: requirements
+      path: spec/requirements.yaml
+      topics: [functional-requirements, non-functional-requirements]
+      load_when: any feature work
+    - id: features
+      path: spec/features.yaml
+      topics: [feature-inventory, feature-dependencies]
+      load_when: planning or any feature work
+    - id: architecture
+      path: spec/architecture.yaml
+      topics: [components, contracts, data-flow, control-flow, concurrency, budgets]
+      load_when: any implementation work
+    - id: schemas
+      path: spec/schemas/core.schema.json
+      topics: [canonical-data-models]
+      load_when: any implementation work touching data
+    - id: evidence-model
+      path: spec/evidence-model.yaml
+      topics: [evidence-classes, confidence, severity, findings, provenance, lifecycle]
+      load_when: detection, analysis, finding, or output work
+    - id: trust-graph
+      path: spec/trust-graph.yaml
+      topics: [graph-semantics, node-kinds, edge-kinds, derivation-rules, queries]
+      load_when: graph, exposure, path, or policy work
+    - id: exposure-model
+      path: spec/exposure-model.yaml
+      topics: [observers, observable-attributes, encryption-boundaries, exposure-matrix]
+      load_when: exposure, tls, dns, vpn work
+    - id: detections
+      path: spec/detections.yaml
+      topics: [detection-algorithms, mitm, dns, tls, vpn, wifi, attack-surface, intrusion]
+      load_when: detection work
+    - id: policy-language
+      path: spec/policy-language.yaml
+      topics: [policy-semantics, types, ir, evaluation, conflicts, versioning]
+      load_when: policy work
+    - id: policy-grammar
+      path: spec/policy.ebnf
+      topics: [policy-grammar]
+      load_when: policy parser work
+    - id: formal-verification
+      path: spec/formal-verification.yaml
+      topics: [configuration-model, header-space, bdd, smt, coverage]
+      load_when: verification work
+    - id: security
+      path: spec/security.yaml
+      topics: [threat-model, privilege-separation, ipc, plugins, supply-chain, privacy]
+      load_when: any work crossing a trust boundary, collectors, plugins, release
+    - id: platforms
+      path: spec/platforms.yaml
+      topics: [capability-matrix, linux, windows, macos, permissions]
+      load_when: collector or adapter work
+    - id: performance
+      path: spec/performance.yaml
+      topics: [budgets, hardware, load-shedding, benchmarks]
+      load_when: collector, pipeline, graph, verification work
+    - id: reliability
+      path: spec/reliability.yaml
+      topics: [failure-modes, health, degradation, recovery]
+      load_when: daemon, collector, pipeline work
+    - id: decisions
+      path: spec/decisions/
+      topics: [architecture-decision-records]
+      load_when: technology or architecture questions
+    - id: repository
+      path: spec/repository.yaml
+      topics: [repository-layout, crate-boundaries, dependency-rules, file-format-rules]
+      load_when: any implementation work
+    - id: factory
+      path: spec/factory.yaml
+      topics: [agents, workflow, verification-gates, failure-containment, oversight, ci-cd, release]
+      load_when: any agent task
+    - id: lab
+      path: spec/lab.yaml
+      topics: [laboratory, topologies, scenarios, ground-truth, metrics]
+      load_when: testing or detection work
+    - id: roadmap
+      path: spec/roadmap.yaml
+      topics: [milestones, tasks, acceptance, evidence]
+      load_when: planning or task selection
+    - id: risks
+      path: spec/risks.yaml
+      topics: [risk-register]
+      load_when: planning, security review
+    - id: readiness
+      path: spec/readiness.yaml
+      topics: [production-readiness, definition-of-done]
+      load_when: milestone closure, release
+    - id: diagrams
+      path: diagrams/
+      topics: [mermaid-diagrams]
+      load_when: architecture review

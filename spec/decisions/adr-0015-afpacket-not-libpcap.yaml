@@ -1,0 +1,11 @@
+id: ADR-0015
+title: AF_PACKET directly on Linux instead of libpcap
+status: accepted
+applies_from: M11
+date: 2026-12-08
+decision: Use AF_PACKET with TPACKET_V3 and classic BPF filters in collectord. Fixture files use pcapng read by a pure-Rust reader in tests and replay.
+justification: [Removes a C library from the privileged process, filters needed are fixed and small]
+alternatives:
+  - {option: libpcap via pcap crate, rejected_because: C dependency in privileged process without needed functionality}
+tradeoffs: Filter programs are hand-assembled and need their own tests; filter bytecode is verified in tests against tcpdump -dd output as an oracle in the lab.
+reconsider_when: Windows or macOS adapters need a uniform capture API, where Npcap or BPF device access is used instead.

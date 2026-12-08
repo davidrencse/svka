@@ -1,0 +1,81 @@
+id: policy-language
+version: 0.1.0
+decision_ref: ADR-0007
+form: A dedicated declarative language for authoring, with a canonical JSON IR as the interchange and storage format. Tools may emit IR directly; the IR is validated against spec/schemas/core.schema.json#/$defs/PolicyIr.
+design_properties:
+  - Total. No loops, recursion, user-defined functions, or unbounded quantification. Every policy evaluates in time linear in rules times relevant assertions.
+  - Typed. Every identifier resolves to a declared set, zone, builtin, or configuration key with a known type.
+  - Lexical tokens are ASCII. Strings are UTF-8 and normalized to NFC; domain literals are converted to A-labels.
+  - Comments are not part of the language. Rationale lives in rule names and assume statements.
+grammar_ref: spec/policy.ebnf
+example: |
+  svka-policy 1.0;
+  set trusted_vpn: tunnel = { "wg0" };
+  set approved_resolvers: resolver = { "dot://1.1.1.1#cloudflare-dns.com" };
+  set trusted_gateways: gateway = { "192.168.1.1" };
+  policy endpoint_privacy {
+    require outbound and not to local_network via tunnel trusted_vpn in observed, modeled;
+    require outbound dns via approved_resolvers transport dot, doh;
+    forbid plaintext_http;
+    forbid vpn_bypass in observed, modeled;
+  }
+  policy network_integrity {
+    require outbound gateway in trusted_gateways;
+    raise on gateway.changed severity high;
+    raise on trust_store.anchor_added severity high;
+  }
+pipeline:
+  - stage: lex
+    output: token stream with spans
+  - stage: parse
+    method: hand-written recursive descent with error recovery at rule boundaries
+    output: concrete syntax tree with spans
+  - stage: resolve
+    output: AST with resolved identifiers; imports resolved from configured policy directory only, cycle detection, no network fetches
+  - stage: typecheck
+    output: typed AST; diagnostics with stable codes P0001 to P0999
+  - stage: lower
+    output: PolicyIr
+  - stage: analyze
+    output: conflict, shadowing, and unsatisfiability diagnostics computed over flow-selector BDDs shared with C-VERIFY
+  - stage: compile
+    output: CompiledPolicy with ConfigurationSection and RuleSection, content-addressed by BLAKE3 of canonical IR
+types:
+  base: [address, prefix, domain, domain_suffix, application, resolver, gateway, certificate_authority, interface, port, port_range, ssid, bssid, proxy, tunnel, user, duration, integer, severity, string]
+  composite: [Set of base, FlowSelector, EntitySelector, Requirement, Predicate]
+  rules:
+    - Set literals must parse as the declared element type.
+    - FlowSelector atoms combine by and, or, not; their denotation is a set of flows in observed mode and a header-space predicate in modeled mode.
+    - application selectors have no modeled-mode denotation unless the platform adapter declares a mapping to uid or cgroup marks; using them in modeled mode is a type error P0310.
+    - Requirements declare the modes they support. Using an unsupported mode is error P0320.
+ir:
+  rule_kinds: [Requirement, Prohibition, Access, FindingTrigger, ConfigValue, Assumption]
+  common_fields: [rule_id, policy_name, policy_version, priority, source_span, modes, selector, payload]
+  rule_id: policy name, dot, zero-based rule index, plus BLAKE3 prefix of canonical rule IR to detect silent edits.
+semantics:
+  observed_mode: A Requirement holds at epoch N iff no assertion valid at N is a witness of its negation. A Prohibition is violated iff a witness assertion exists. Absence of relevant telemetry yields unknown, never holds.
+  modeled_mode: A Requirement holds iff the C-VERIFY check of its compiled property returns holds with complete coverage over the selector's header space.
+  access: allow and deny rules form an ordered decision list per selector overlap. Ordering is priority descending, then deny before allow, then source order. A flow matched by no access rule is neither allowed nor denied by policy and is reported as unconstrained.
+  finding_triggers: Raise rules map findings or events to notification sinks and never change evidence class or severity unless a severity is given, in which case it replaces the detection default for that finding and the change is recorded in the finding.
+  assumptions: assume statements create named Assumption records referenced by any inference that uses that policy element.
+conflicts:
+  - kind: allow_deny_overlap_same_priority
+    resolution: deny wins; warning P0510 with overlapping header example
+  - kind: shadowed_rule
+    resolution: warning P0520 listing shadowing rule
+  - kind: unsatisfiable_requirement
+    resolution: error P0530 with witness, for example require via a tunnel that does not exist in any declared set
+  - kind: contradictory_requirements
+    resolution: error P0540 when two requirements cannot both hold for a non-empty selector
+versioning:
+  language_version: header version major.minor. Minor versions only add constructs. Major versions may change semantics and require migration by the svka policy migrate command, which rewrites files and prints a semantic diff.
+  policy_version: content hash of canonical IR; findings record the policy version they were evaluated under.
+counterexamples:
+  observed: the witness assertion and its provenance chain.
+  modeled: a concrete packet header and failure state, plus the forwarding trace from C-VERIFY.
+cli:
+  - svka policy validate FILE
+  - svka policy test FILE --fixture SNAPSHOT
+  - svka policy explain RULE_ID
+  - svka policy diff OLD NEW
+  - svka policy migrate FILE

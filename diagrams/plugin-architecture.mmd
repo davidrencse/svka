@@ -1,0 +1,12 @@
+flowchart TB
+  man["Plugin manifest: id, hash, interfaces, view scopes"] --> allow{"Hash in allowlist"}
+  allow -->|"no"| rej["Reject and report"]
+  allow -->|"yes"| inst["Instantiate Wasm component in Wasmtime"]
+  inst --> lim["Fuel, memory, timeout limits"]
+  view["EpochView subset"] --> host["Host functions"]
+  cfgs["ConfigurationSection subset"] --> host
+  host --> inst
+  inst --> out["AssertionBatch"]
+  out --> cap["Cap class at inferred or suspected, tag plugin id"]
+  cap --> store["Assertion store"]
+  inst -->|"trap or timeout x3"| dis["Disable plugin, engine finding"]

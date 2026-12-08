@@ -1,0 +1,16 @@
+flowchart LR
+  raw["RawEvent"] --> nev["NormalizedEvent"]
+  pkt["PacketSample"] --> meta["ParsedMetadata"] --> nev
+  nev --> snap["StateSnapshot N"]
+  nev --> delta["StateDelta N"]
+  snap --> asrt["AssertionBatch"]
+  delta --> asrt
+  asrt --> store["Assertion store"]
+  store --> edges["TrustEdge set N+1"]
+  snap --> cfg["ConfigurationSnapshot"] --> vres["VerificationResult"]
+  store --> viol["Violations"]
+  edges --> viol
+  vres --> viol
+  viol --> fnd["Finding"]
+  store --> fnd
+  fnd --> out["JSON, JSON Lines, human output, journal"]

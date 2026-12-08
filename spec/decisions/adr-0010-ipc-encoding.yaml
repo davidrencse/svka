@@ -1,0 +1,17 @@
+id: ADR-0010
+title: postcard framing over named pipes on Windows and Unix sockets on Linux with exact build-id matching
+status: accepted
+date: 2026-12-08
+context: collectord and svkad ship together and exchange high-volume events.
+decision: Length-prefixed postcard encoding of shared Rust types, rejecting peers with a different build id. External interfaces use JSON with JSON Schema.
+justification: [Compact and fast, no schema compiler, exact-type agreement guaranteed by build id]
+alternatives:
+  - {option: Protocol Buffers, rejected_because: code generation toolchain and evolution features unnecessary for co-shipped binaries}
+  - {option: JSON, rejected_because: throughput and size at WL-STRESS}
+  - {option: Cap'n Proto or FlatBuffers, rejected_because: unsafe zero-copy access patterns or added toolchain without measured need}
+security: Fixed max frame size; decoding untrusted frames is fuzzed.
+performance: Measured in B-PIPE-01.
+maintenance: No cross-version compatibility promised for this internal protocol.
+licensing: postcard is MIT/Apache-2.0.
+tradeoffs: Mixed-version upgrades require restarting both processes together.
+reconsider_when: Collectors and analyzers need independent release cycles.

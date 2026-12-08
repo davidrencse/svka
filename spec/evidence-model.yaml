@@ -1,0 +1,88 @@
+id: evidence-model
+version: 0.1.0
+axes:
+  evidence_class: What kind of epistemic support the assertion has.
+  confidence: How strongly the supporting evidence satisfies the detection's stated criteria, as a discrete level computed by a declared rule.
+  severity: Impact if the assertion is true, defined by the impact table below.
+  independence_rule: Severity is never an input to confidence or evidence class, and neither is an input to severity.
+classes:
+  observed:
+    rank: 1
+    definition: Directly measured by a collector whose visibility contract covers the measured attribute.
+    required_fields: [collector_id, collector_version, source_facility, measurement_time]
+  inferred:
+    rank: 2
+    definition: Derived by a named, versioned derivation rule from other evidence and named assumptions.
+    required_fields: [rule_id, rule_version, input_evidence_ids, assumption_ids]
+  potential_exposure:
+    rank: 3
+    definition: The modeled environment places an entity where it can observe or modify a flow attribute. Carries a basis field naming the class of its positional evidence (observed, inferred, or formally_verified).
+    required_fields: [observer_entity, attribute_or_capability, flow_scope, basis, assumption_ids]
+  suspected:
+    rank: 4
+    definition: Indicators matched a detection whose confirmation criteria are not met.
+    required_fields: [detection_id, detection_version, indicators, unmet_confirmation_criteria, benign_explanations_considered]
+  confirmed_violation:
+    rank: 5
+    definition: A requirement or invariant is violated and the witness is either observed evidence or a formally verified counterexample with complete coverage over the witness header space.
+    required_fields: [policy_rule_id, witness, witness_class]
+  confirmed_compromise:
+    rank: 6
+    definition: Evidence satisfies the compromise criteria of a detection, all of which must be observed and not inferred, and every declared benign explanation is excluded by evidence.
+    required_fields: [detection_id, criteria_satisfied, benign_explanations_excluded]
+  formally_verified:
+    rank: 7
+    definition: A property holds or is violated within a declared model.
+    required_fields: [model_id, model_version, property_id, result, coverage, assumption_ids]
+  unknown:
+    rank: 0
+    definition: Available information is insufficient. Always carries a reason and, when applicable, a visibility limitation id.
+    required_fields: [reason, visibility_limitation_ids]
+rank_note: Ranks are identifiers for sorting display groups only. They do not form a strength order and are never added, averaged, or compared to produce a score.
+promotion_rules:
+  - An inferred assertion cannot be marked observed.
+  - An assertion derived from any unknown input that is necessary for its conclusion is unknown.
+  - A potential_exposure basis is the weakest class among its positional inputs, in the order formally_verified, observed, inferred.
+  - suspected never becomes confirmed_compromise by accumulation of suspected indicators alone; promotion requires the detection's compromise criteria.
+  - confirmed_violation based on a formal counterexample requires coverage complete for the counterexample's header space; otherwise the result is unknown for that space.
+  - An assertion that depends on an assumption the user has retracted is invalidated at the next epoch.
+confidence:
+  levels: [low, medium, high]
+  rule: Each detection defines a deterministic confidence function over its indicators in detections.yaml. No probabilities are reported unless a detection's method produces a calibrated probability measured in the lab, which none currently does.
+severity:
+  levels:
+    info: No direct security impact; context for other findings.
+    low: Limited metadata exposure or misconfiguration without a direct path to content exposure.
+    medium: Exposure of identifying metadata to unintended observers, or a misconfiguration that would expose content under a plausible failure.
+    high: Exposure of content, credentials, or integrity of a security-relevant flow to an untrusted entity, or a broken security requirement.
+    critical: Confirmed loss of confidentiality or integrity of security-relevant traffic, or confirmed compromise.
+  assignment: Severity is assigned by the detection or policy rule, never computed from evidence class.
+compromise_criteria:
+  principle: The engine ships compromise criteria only where an endpoint can observe the act itself. Most detections have none and top out at suspected.
+  shipped:
+    - detection: D-TLS-02
+      criteria: [Observed certificate chain for a policy-pinned host does not match the pin set, Chain anchors in a trust anchor not present in the baseline or in the distribution bundle, Validation connection was made over the same interface and path class as the affected flow]
+      benign_explanations_to_exclude: [User-declared enterprise inspection proxy, Pin set out of date per pin metadata expiry]
+finding_contract:
+  fields: [finding_id, detection_category, detection_id, detection_version, affected_entities, first_seen, last_seen, evidence_ids, provenance_chain, assumption_ids, severity, evidence_class, confidence, explanation, potential_impact, known_limitations, remediation_refs, status, policy_rule_ids]
+  finding_id: f- followed by lowercase base32 of the first 80 bits of BLAKE3 over the canonical encoding of detection_id, detection_version major, and the assertion key.
+  ordering: Findings are ordered by evidence_class display group, then severity descending, then first_seen, then finding_id. No numeric score exists.
+lifecycle:
+  states: [active, superseded, expired, invalidated, resolved]
+  transitions:
+    - {from: active, to: superseded, when: A newer assertion with the same key changes content}
+    - {from: active, to: expired, when: Validity interval ends without refresh}
+    - {from: active, to: invalidated, when: A supporting evidence item is retracted or an assumption is withdrawn}
+    - {from: active, to: resolved, when: The violated condition is observed to no longer hold for the detection's resolution window}
+  retention: In memory bounded by performance#assertion_store. Persisted only when the journal is enabled.
+  diagram_ref: diagrams/evidence-lifecycle.mmd
+correlation:
+  key: (assertion kind, normalized subject entity ids, normalized object entity ids, scope)
+  deduplication: Same key and identical content extends last_seen and appends evidence ids up to a bound, after which a counter increments.
+  cross_detection: Findings referencing overlapping entities within a window are linked as related, never merged and never re-classed.
+provenance:
+  chain: Each assertion lists input evidence ids; each evidence lists its producer and inputs; chains terminate at observations or assumptions. engine explain walks this chain.
+  integrity: When the journal is enabled, each record contains the BLAKE3 hash of the previous record, making in-place edits detectable. This does not protect against an attacker with write access who rewrites the whole chain, a limitation stated in security#limitations.
+visibility_limitations:
+  fields: [id, collector_or_component, scope, reason, started_at, ended_at, affected_requirements]
+  rule: Every finding whose evidence scope intersects an active visibility limitation lists it under known_limitations.

@@ -1,0 +1,78 @@
+id: constitution
+version: 0.1.0
+amendment_rule: Any change requires human approval recorded in an ADR with status accepted. Agents may propose amendments but never apply them.
+mission: Explain an endpoint's network security through observable evidence, explicit trust relationships, mathematical verification, and transparent uncertainty.
+principles:
+  - id: P-01
+    name: Evidence before claims
+    rule: Every assertion surfaced to a user carries an evidence class, provenance chain, and stated assumptions. No claim may exceed the evidence class its inputs support.
+  - id: P-02
+    name: Absence of evidence is not evidence of security
+    rule: Missing, dropped, or unsupported telemetry produces explicit Unknown assertions and visibility-limitation records. It never produces a pass, a clean result, or a reduced severity.
+  - id: P-03
+    name: Capability is not action
+    rule: The ability of an entity to observe or modify traffic is a potential exposure. It never implies the entity is observing or modifying traffic.
+  - id: P-04
+    name: Confidence is independent of severity
+    rule: Severity describes impact if true. Evidence class and confidence describe how well established it is. Neither field is derived from the other.
+  - id: P-05
+    name: Determinism
+    rule: Given identical input event streams, configuration, policies, and engine version, the engine produces byte-identical findings, excluding fields declared nondeterministic in the schema (wall-clock receipt time, process-local sequence origins).
+  - id: P-06
+    name: Local-first and privacy-preserving
+    rule: No telemetry, capture, finding, or derived data leaves the endpoint without an explicit per-destination user authorization. Traffic contents, credentials, and session tokens are retained only inside the encrypted rolling capture store when the owner enables it (ADR-0020), and never in findings, the journal, baselines, or logs.
+  - id: P-07
+    name: Read-only by default
+    rule: Detection, analysis, verification, and remediation planning never change system state. Enforcement is a separate, separately authorized subsystem.
+  - id: P-08
+    name: Least privilege
+    rule: Only collectors run with elevated privileges, each holding the minimum capability set listed in security.yaml. Parsing of untrusted input never occurs in the privileged process except bounded fixed-layout decoding.
+  - id: P-09
+    name: Bounded everything
+    rule: Every queue, cache, table, graph, solver call, and plugin invocation has a configured bound. Exceeding a bound is an observable event.
+  - id: P-10
+    name: Formal claims are scoped
+    rule: A Formally verified result names its model, model version, supported semantics, excluded semantics, and assumptions. Unsupported configuration constructs downgrade the result to Unknown for the affected header space.
+  - id: P-11
+    name: No AI in the core
+    rule: The engine has no runtime dependency on machine learning models, large language models, or external AI services. Statistical detectors are closed-form and explainable.
+  - id: P-12
+    name: Specifications are canonical
+    rule: The spec directory is the single source of truth. Code, tests, and diagrams conform to it. Divergence is a defect in the code unless a human-approved spec change says otherwise.
+  - id: P-13
+    name: Authorized use only
+    rule: Active probing is disabled by default, scoped to user-declared authorized targets, rate-limited, and logged. The engine contains no offensive capability such as spoofing, injection, or credential capture.
+evidence_classes_ref: evidence-model#classes
+prohibitions:
+  repository:
+    - No Markdown files.
+    - No code comments and no documentation comments.
+    - No placeholder implementations, unimplemented macros, or TODO markers in merged code.
+    - No abstractions without at least two concrete implementations or a documented extension contract.
+    - No duplication of authoritative specification content.
+    - No boilerplate directories without an engineering requirement.
+  engine:
+    - No claim that an endpoint is secure or that nobody is listening.
+    - No TLS interception and no installation of trust anchors. Decryption uses only session keys exported by the endpoint's own applications (ADR-0020).
+    - No storage of traffic contents outside the encrypted rolling capture store, which is off until the owner enables it.
+    - No transmission of telemetry to external services without explicit authorization.
+    - No arbitrary aggregate security score.
+  agents:
+    - No silent weakening of a specification, test, acceptance criterion, or security check.
+    - No suppression of a legitimate finding.
+    - No expansion of privileged access.
+    - No new dependency without an ADR or dependency-policy approval.
+    - No unsupported security guarantee in code, output strings, or specs.
+    - No fabricated test, benchmark, or verification evidence.
+    - No AI attribution in commits, pull requests, or repository files. All authorship belongs to the repository owner.
+license_and_notice_exception: Third-party LICENSE and NOTICE texts required by dependency licenses are retained verbatim under third_party/ and in release artifacts. The project's own LICENSE-MIT, LICENSE-APACHE, and LICENSE-GPL2 texts are covered by the same exception. These are the only permitted non-structured files.
+human_oversight_required_for:
+  - major architectural change
+  - security boundary or privilege change
+  - destructive operation
+  - external deployment or release
+  - significant dependency addition
+  - specification or acceptance criteria change
+  - automated remediation enablement
+  - active network enforcement enablement
+  - active probing scope expansion

@@ -1,0 +1,116 @@
+id: roadmap
+version: 0.1.0
+revisions_to_proposed_order:
+  - Windows 11 is the first platform per ADR-0017; the former M11 Windows adapter becomes the M11 Linux adapter.
+  - Wi-Fi moves to M4 because Native Wifi exposes association data without special hardware.
+  - Privilege separation is in M2 because continuous monitoring with packet parsing must not run in a privileged process.
+  - Baseline persistence moves into M3 because gateway, ARP, and trust store detections depend on history.
+  - Exposure analysis in M4 precedes the generalized trust graph in M5, because the graph is a projection of assertions that exposure analysis produces; M5 generalizes and adds queries.
+  - Formal verification M7 reuses the flow-selector BDD encoding first built for policy conflict analysis in M6.
+  - Active validation for TLS and paths is grouped in M8 because it needs policy-scoped authorization from M6.
+milestones:
+  - id: M0
+    name: Engineering foundation
+    objective: A repository in which specs are validated, gates run on Windows and Linux CI, and the two-VM laboratory can build T-HOME.
+    depends_on: []
+    tasks:
+      - {id: M0-T1, task: Owner review and acceptance of constitution, ontology, ADRs, and confirmation of UD-005, status: done 2026-12-08}
+      - {id: M0-T1b, task: Add LICENSE-MIT and LICENSE-APACHE verbatim from the SPDX license list and set license fields in every crate manifest}
+      - {id: M0-T2, task: Install and pin the Rust MSVC toolchain, workspace manifest, workspace lints, deny.toml, cargo-vet init}
+      - {id: M0-T3, task: xtask with gates G-FMT, G-NOCOMMENT, G-NOMD, G-SPEC, G-ONTOLOGY, G-CLIPPY, G-TEST, G-DENY and evidence bundle output}
+      - {id: M0-T4, task: svka-model types for all schema defs with schema round-trip tests}
+      - {id: M0-T5, task: Laboratory runner tiers per ADR-0018 with svka-lab, T-HOME network namespaces on ubuntu-latest, replay into windows-latest}
+      - {id: M0-T6, task: CI workflows on windows-latest and ubuntu-latest}
+    risks: [Laptop RAM for two VMs, availability of a Windows 11 guest image, nested virtualization unavailable in CI]
+    deliverables: [Passing quick profile evidence bundle on Windows and Linux CI, laboratory builds T-HOME locally]
+    acceptance: [cargo xtask verify --profile quick exits 0 on a clean checkout on Windows and Linux, cargo xtask lab up T-HOME then down leaves no namespaces or VM changes, evidence bundle validates against schema]
+    verification_commands: [cargo xtask verify --profile quick, cargo xtask lab up T-HOME, cargo xtask lab down T-HOME]
+    definition_of_done_ref: readiness#definition_of_done
+  - id: M1
+    name: Minimum verifiable end-to-end engine on Windows
+    objective: svka inspect on Windows 11 produces a correct, explainable snapshot of adapters, routes, neighbors, DNS configuration, proxies, firewall state, every TCP and UDP socket with its owning process, listening services, and per-connection local path, with findings and visibility limitations, in DM-ONESHOT and DM-REPLAY.
+    depends_on: [M0]
+    components: [C-WIN-IPHLP, C-WIN-PROC, C-WIN-CONFIG, C-NORMALIZE, C-STATE, C-ASSERT, C-PATH, C-AN-SURFACE, C-FINDINGS, C-CLI]
+    tasks:
+      - {id: M1-T1, task: IP Helper snapshot of adapters, addresses, routes, interface metrics, neighbors}
+      - {id: M1-T2, task: TCP and UDP endpoint tables with owning PID for IPv4 and IPv6}
+      - {id: M1-T3, task: Process identity, image path, parent, user, service name}
+      - {id: M1-T4, task: Firewall profiles and rules via COM, WFP filter count when elevated, NRPT, DoH settings, proxies, hosts file}
+      - {id: M1-T5, task: Normalization with invariants and rejection codes}
+      - {id: M1-T6, task: State model with entity identity derivation and snapshot}
+      - {id: M1-T7, task: Assertion store with promotion rule enforcement}
+      - {id: M1-T8, task: Local forwarding decision model for Windows routes with Find-NetRoute differential check}
+      - {id: M1-T9, task: Listening surface analyzer with bind-scope classification and firewall profile context}
+      - {id: M1-T10, task: Finding construction, ids, ordering, human and JSON renderers, explain}
+      - {id: M1-T11, task: Event recording and replay format with fixtures from the laboratory and from CI runners}
+      - {id: M1-T12, task: CLI commands inspect, connections, routes, interfaces, listening, dns, firewall, findings, explain, health, replay}
+    risks: [Access denied for protected processes, tables changing between API calls, boot id derivation]
+    acceptance: [S-WIN-BASE-01, S-WIN-ATTR-01, G-REPLAY passes on all fixtures, standard-user run lists every socket and reports visibility limitations for processes it cannot inspect instead of omitting them, path model agrees with Find-NetRoute for 2000 generated destinations per topology]
+    verification_commands: [cargo xtask verify --profile full, cargo xtask lab run S-WIN-BASE-01 S-WIN-ATTR-01]
+  - id: M2
+    name: Continuous observability
+    depends_on: [M1]
+    components: [C-WIN-ETW, C-IPC, C-HEALTH, C-API]
+    tasks: [IP Helper change notifications with resync, ETW sessions for Kernel-Network, Kernel-Process, DNS-Client, flow reconstruction, Windows services svka-collectord and svkad with named-pipe IPC, health and load shedding, monitor command with JSON Lines, configuration change detection D-CFG-01, fuzz targets for IPC and ETW decoding, benchmarks B-PIPE-01 and B-E2E-01]
+    acceptance: [S-WIN-ATTR-02, S-WIN-DNS-01, S-COLLECTOR-FAIL-01, S-TELEMETRY-LOSS-01, S-THROUGHPUT-01, service accounts and group memberships equal security.yaml]
+  - id: M3
+    name: Network integrity and MITM detection
+    depends_on: [M2]
+    components: [C-WIN-PKT, C-PARSE, C-AN-MITM, C-AN-DNS, C-WIN-TRUST, C-AN-TLS, C-JOURNAL]
+    tasks: [Optional Npcap collector, encrypted rolling capture store C-CAPTURE, parsers for ARP NDP DHCP DNS with fuzz targets, AppContainer evaluation for parsers, baselines and journal, D-ARP-01, D-GW-01, D-NDP-01, D-DHCP-01, D-ICMP-01, D-ROUTE-01, D-PROXY-01, D-DNS-01, D-DNS-02, D-ROOT-01 with Microsoft root list check, network profiles]
+    acceptance: [S-MITM-ARP-01, S-FAILOVER-01, S-ROGUE-GW-01, S-MITM-RA-01, S-MITM-DHCP-01, S-MITM-ICMP-01, S-DNS-RESOLVER-01, S-DNS-SPOOF-01, S-CAPTIVE-01, S-TLS-ROOT-01, S-ROUTE-CHANGE-01, S-MALFORMED-01, S-NORMAL-01, S-CAPTURE-01, each run with and without Npcap and meeting detections#windows_coverage]
+  - id: M4
+    name: Privacy, exposure, VPN, and Wi-Fi analysis
+    depends_on: [M3]
+    components: [C-AN-EXPOSURE, C-AN-VPN, C-AN-TLS, C-WIN-WLAN, C-AN-WIFI]
+    tasks: [ClientHello, ServerHello, and QUIC Initial parsing when Npcap is present, decrypt-later risk classes and D-TLS-03, key log ingestion and decryption C-DECRYPT with svka contents and svka sent commands, VPN adapter detection including WireGuard and OpenVPN adapters, encryption boundary model, exposure matrices, D-TLS-01, D-VPN-01, D-VPN-02, Wi-Fi profiles and D-WIFI-01, svka exposure and svka observers commands]
+    acceptance: [S-PQ-01, S-KEYLOG-01, S-PLAINTEXT-01, S-VPN-LEAK-V4-01, S-VPN-LEAK-V6-01 observed part, S-VPN-DNS-LEAK-01, exposure matrix golden tests for each layer_catalog entry]
+  - id: M5
+    name: Network trust graph
+    depends_on: [M4]
+    components: [C-GRAPH]
+    tasks: [Derivation rules, incremental derivation, queries Q-REACH to Q-DIFF, svka trust and svka topology commands, property tests for monotonicity and class inheritance]
+    acceptance: [Graph derived from replay fixtures is identical across runs, assumption_guard property test, B-GRAPH-01 budget]
+  - id: M6
+    name: Programmable policy engine
+    depends_on: [M5]
+    components: [C-POLICY]
+    tasks: [Lexer, parser, resolver, type checker, IR, BDD flow-selector conflict analysis, observed-mode evaluation, diagnostics catalog, policy commands, fuzz parser]
+    acceptance: [Grammar conformance corpus, every diagnostic code has a failing example test, policies in policies/examples evaluate to expected results on fixtures]
+  - id: M7
+    name: Formal configuration verification
+    depends_on: [M6]
+    components: [C-VERIFY]
+    tasks: [Header-space encoding with Kani proofs, Windows route and Windows Defender Firewall model per formal-verification#windows_model, atomic predicates, properties PR-*, counterexample rendering, failure scenarios, incremental recheck, Z3 differential backend, svka verify command, D-VPN-03, D-SURF-01 reachability]
+    acceptance: [Windows model differential tests zero divergence, S-VPN-KILLSWITCH-01, S-VPN-LEAK-V6-01 formal part, S-SEGMENTATION-01, S-FW-VIOLATION-01, B-VERIFY-01 budgets, unsupported constructs produce unknown in tests]
+  - id: M8
+    name: Advanced security analysis
+    depends_on: [M7]
+    components: [C-AN-IDS, C-ACTIVE, C-AN-CONTENT]
+    tasks: [D-IDS-01 to D-IDS-04, D-DNS-03, D-DNS-04, authorized active TLS validation and D-TLS-02, Paris-style probing, ASN and encrypted-DNS datasets per scope#UD-005]
+    acceptance: [S-BEACON-01, S-TLS-MITM-01, S-NOEGRESS-01 with features disabled, disclosure records for every active probe]
+  - id: M9
+    name: Extensibility
+    depends_on: [M8]
+    components: [C-PLUGIN]
+    tasks: [WIT interfaces, host with limits, plugin allowlist, SDK crate, example plugins as tests]
+    acceptance: [Plugin escape test suite, fuel and memory limit tests, output class cap test]
+  - id: M10
+    name: Advisory remediation and optional enforcement
+    depends_on: [M9]
+    components: [C-REMEDIATE, C-ENFORCE]
+    tasks: [Remediation synthesis for kill-switch, resolver restriction, listener restriction with verification of proposal, rollback scripts as structured nftables transactions, enforcement with dead-man timer and emergency override]
+    acceptance: [Every proposal verified holds in model before being shown, enforcement never applied without authorization token, rollback restores byte-identical ruleset in lab]
+  - id: M11
+    name: Linux adapter
+    depends_on: [M4]
+    note: Can start after M4 in parallel with M5 to M10 if staffed.
+    tasks: [Netlink and sock_diag collectors, eBPF lifecycle programs per ADR-0003 and ADR-0016, AF_PACKET collector per ADR-0015, Linux formal model with nftables subset, namespace-only laboratory runs, capability report]
+    acceptance: [S-BASE-01, S-ATTR-01, S-ATTR-02, G-DIFF-KERNEL]
+  - id: M12
+    name: Production hardening
+    depends_on: [M10, M11]
+    tasks: [External security audit, extended fuzzing campaigns, reproducible signed releases, compatibility matrix testing, operational validation on volunteer endpoints with consent]
+technical_debt: []
+known_limitations_register_ref: security#limitations
+diagram_ref: diagrams/milestone-dependency-graph.mmd

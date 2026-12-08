@@ -1,0 +1,14 @@
+id: ADR-0013
+title: Network namespace laboratory as primary integration environment
+status: accepted
+scope_change: Applies to the Linux network side of the laboratory and to M11. The Windows endpoint side is defined in ADR-0018.
+date: 2026-12-08
+context: Detections and verification need reproducible ground truth.
+decision: The lab is built by svka-lab from declarative topologies in spec/lab.yaml using network namespaces, veth pairs, bridges, WireGuard interfaces, dnsmasq or unbound for DNS, and FRRouting where routing protocols are needed. Containerlab is optional for multi-router topologies and not required by any gate.
+justification: [Namespaces start in milliseconds, require no images, and run in CI runners with root]
+alternatives:
+  - {option: Containerlab mandatory, rejected_because: container runtime dependency for scenarios that need only namespaces}
+  - {option: Full VMs, rejected_because: slow; reserved for kernel matrix and Windows adapter}
+security: Lab runs only inside an isolated VM or CI runner; never on a production host network namespace.
+tradeoffs: Wireless scenarios cannot be reproduced with namespaces; mac80211_hwsim is evaluated for D-WIFI tests.
+reconsider_when: Scenarios require router operating systems not runnable in namespaces.

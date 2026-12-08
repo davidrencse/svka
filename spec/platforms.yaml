@@ -1,0 +1,81 @@
+id: platforms
+version: 0.1.0
+decision_ref: ADR-0017
+initial_target: windows
+second_target: linux
+minimum_windows: Windows 11 on x86_64, editions Home and Pro; arm64 Windows is a later target
+rationale: The owner's endpoint runs Windows 11, so Windows first makes svka usable on the machine it is meant to protect from M1. Observation needs no kernel driver; IP Helper, ETW, COM firewall APIs, CryptoAPI, and Native Wifi cover M1 to M4 except packet-level indicators, which use an optional user-installed Npcap.
+windows_limits_accepted:
+  - Packet-level indicators require the user to install Npcap; svka works without it at reduced coverage.
+  - Enforcement requires a WFP callout driver with Microsoft attestation signing and stays out of scope; advisory remediation and Windows Firewall rule proposals remain.
+  - Windows has no network namespaces; the laboratory uses virtual machines (ADR-0018).
+  - Windows routing and firewall semantics are less openly specified than Linux, so the formal model covers a documented subset and reports the rest as unknown.
+status_keys:
+  available: Facility exists and is usable without special distribution requirements.
+  restricted: Facility exists but requires signing, entitlements, drivers, or elevated privileges with distribution consequences.
+  partial: Facility provides a subset.
+  absent: No known facility.
+  verify: Believed accurate; confirm against current platform documentation before the platform milestone.
+matrix:
+  - capability: Socket snapshot with owning process
+    linux: {status: available, via: sock_diag plus procfs}
+    windows: {status: available, via: IP Helper GetExtendedTcpTable and GetExtendedUdpTable with owning PID}
+    macos: {status: partial, via: libproc proc_pidfdinfo socket info per process, status_note: verify}
+  - capability: Event-driven connection attribution
+    linux: {status: available, via: eBPF}
+    windows: {status: available, via: ETW Microsoft-Windows-Kernel-Network and Microsoft-Windows-Kernel-Process for observation; interception is not needed for observation, status_note: verify event fields at M2}
+    macos: {status: restricted, via: Network Extension content filter requiring entitlement and notarization}
+  - capability: Routing tables and change notifications
+    linux: {status: available, via: rtnetlink}
+    windows: {status: available, via: GetIpForwardTable2 and NotifyRouteChange2}
+    macos: {status: available, via: PF_ROUTE routing socket and sysctl NET_RT_DUMP}
+  - capability: Policy routing
+    linux: {status: available, via: ip rules}
+    windows: {status: partial, via: interface metrics and route policies; no equivalent of ip rule}
+    macos: {status: partial, via: scoped routes}
+  - capability: Neighbor tables
+    linux: {status: available}
+    windows: {status: available, via: GetIpNetTable2 and NotifyIpInterfaceChange family, status_note: verify}
+    macos: {status: available, via: routing socket}
+  - capability: Packet metadata capture for ARP, DHCP, DNS, ClientHello
+    linux: {status: available, via: AF_PACKET with classic BPF}
+    windows: {status: restricted, via: Npcap driver installation and license terms}
+    macos: {status: available, via: /dev/bpf with group permissions}
+  - capability: Firewall configuration read
+    linux: {status: available, via: nftables netlink}
+    windows: {status: available, via: WFP enumeration APIs and Windows Firewall COM APIs}
+    macos: {status: partial, via: pfctl output and Application Firewall settings}
+  - capability: Resolver configuration
+    linux: {status: available, via: resolv.conf, systemd-resolved D-Bus, NetworkManager D-Bus}
+    windows: {status: available, via: GetAdaptersAddresses and NRPT registry}
+    macos: {status: available, via: SystemConfiguration dynamic store and scutil resolver list}
+  - capability: Trust store enumeration
+    linux: {status: available, via: distribution bundles}
+    windows: {status: available, via: CertOpenStore on system stores}
+    macos: {status: available, via: Security framework trust settings}
+  - capability: Wi-Fi metadata
+    linux: {status: partial, via: nl80211, depends on driver}
+    windows: {status: available, via: Native Wifi WlanQueryInterface and WlanGetNetworkBssList}
+    macos: {status: restricted, via: CoreWLAN; SSID and BSSID access require location authorization in recent macOS versions, status_note: verify}
+  - capability: Tunnel and VPN detection
+    linux: {status: available, via: link kinds, xfrm, WireGuard generic netlink}
+    windows: {status: partial, via: adapter types and RAS APIs}
+    macos: {status: partial, via: utun interfaces and NEVPNManager for own configurations only}
+  - capability: Isolated network laboratory
+    linux: {status: available, via: network namespaces and veth}
+    windows: {status: partial, via: disposable GitHub windows-latest runners plus replay, no local hypervisor (ADR-0018)}
+    macos: {status: partial, via: VMs}
+adapter_contract:
+  trait_ref: architecture#core_traits.PlatformAdapter
+  rule: Each adapter publishes a CapabilityReport at start listing each matrix capability as available, degraded with reason, or unavailable. Every unavailable capability generates visibility limitations for dependent requirements.
+linux_minimums_for_m11:
+  full_mode: {kernel: 5.15, btf: required, note: BTF and CO-RE for eBPF portability via Aya}
+  degraded_mode: {kernel: 4.19, note: netlink and procfs only; no event-driven attribution}
+windows_distribution_notes:
+  - The Npcap free license limits installs to five systems and forbids redistribution; svka requires the user to install Npcap and never bundles it.
+  - DNS queries per process are available from the Microsoft-Windows-DNS-Client ETW provider event 3008.
+  - Real-time ETW sessions require Administrators or Performance Log Users membership.
+  - WFP callout drivers require Microsoft attestation signing; initial Windows adapter avoids kernel drivers and uses ETW and IP Helper.
+  - Npcap redistribution has its own license terms; packet metadata on Windows is optional and user-installed.
+macos_distribution_notes:
+  - Network Extension and Endpoint Security require Apple entitlements and notarization; deferred until after Windows.

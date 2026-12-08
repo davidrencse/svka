@@ -1,0 +1,85 @@
+id: repository
+version: 0.1.0
+rule: Directories are created only when the milestone that needs them begins. The layout below is the target, annotated with the creating milestone.
+layout:
+  - {path: Cargo.toml, kind: workspace manifest, milestone: M0}
+  - {path: Cargo.lock, milestone: M0}
+  - {path: rust-toolchain.toml, milestone: M0}
+  - {path: .cargo/config.toml, purpose: cargo xtask alias, milestone: M0}
+  - {path: clippy.toml, milestone: M0}
+  - {path: .gitignore, milestone: M0}
+  - {path: .gitattributes, purpose: LF line endings for deterministic hashing, milestone: M0}
+  - {path: deny.toml, purpose: cargo-deny policy, milestone: M0}
+  - {path: supply-chain/, purpose: cargo-vet audits and config, milestone: M0}
+  - {path: .github/workflows/verify.yml, purpose: runs cargo xtask verify, milestone: M0}
+  - {path: .github/workflows/lab.yml, purpose: privileged lab job on Linux runner, milestone: M0}
+  - {path: .github/workflows/release.yml, milestone: M12}
+  - {path: spec/, purpose: authoritative specifications, milestone: M0}
+  - {path: diagrams/, purpose: Mermaid sources, milestone: M0}
+  - {path: xtask/, purpose: verification entry point and spec gates, milestone: M0}
+  - {path: crates/svka-model/, milestone: M0}
+  - {path: crates/svka-lab/, milestone: M0}
+  - {path: crates/svka-collect-windows/, milestone: M1}
+  - {path: crates/svka-collect-linux/, milestone: M11}
+  - {path: crates/svka-normalize/, milestone: M1}
+  - {path: crates/svka-state/, milestone: M1}
+  - {path: crates/svka-assert/, milestone: M1}
+  - {path: crates/svka-analyze/, purpose: analyzer modules path, surface, then others as milestones add them, milestone: M1}
+  - {path: crates/svka-findings/, milestone: M1}
+  - {path: crates/svka-cli/, milestone: M1}
+  - {path: crates/svka-ebpf/, purpose: no_std eBPF programs, milestone: M11}
+  - {path: crates/svka-ipc/, milestone: M2}
+  - {path: crates/svka-health/, milestone: M2}
+  - {path: crates/svka-daemon/, purpose: svkad and svka-collectord binaries, milestone: M2}
+  - {path: crates/svka-parse/, milestone: M3}
+  - {path: crates/svka-journal/, milestone: M3}
+  - {path: crates/svka-graph/, milestone: M5}
+  - {path: crates/svka-policy/, milestone: M6}
+  - {path: crates/svka-verify/, milestone: M7}
+  - {path: crates/svka-active/, milestone: M8}
+  - {path: crates/svka-plugin/, milestone: M9}
+  - {path: wit/, purpose: plugin interfaces, milestone: M9}
+  - {path: crates/svka-remediate/, milestone: M10}
+  - {path: crates/svka-enforce/, milestone: M10}
+  - {path: fixtures/, purpose: sanitized recorded event streams and pcapng samples with ground-truth labels, milestone: M1}
+  - {path: fuzz/, purpose: cargo-fuzz targets, one per parser and decoder, milestone: M2}
+  - {path: benches/, purpose: criterion benchmarks listed in performance.yaml, milestone: M2}
+  - {path: lab/topologies/, purpose: generated or hand-written topology instances referenced by spec/lab.yaml, milestone: M0}
+  - {path: policies/examples/, purpose: example policies in the DSL used by tests, milestone: M6}
+  - {path: third_party/, purpose: license texts required by dependency licenses, milestone: M12}
+  - {path: evidence/, purpose: verification evidence artifacts, git-ignored locally and uploaded by CI, milestone: M0}
+  - {path: LICENSE-MIT, purpose: MIT license text for userspace crates, milestone: M0}
+  - {path: LICENSE-APACHE, purpose: Apache-2.0 license text for userspace crates, milestone: M0}
+  - {path: crates/svka-ebpf/LICENSE-GPL2, purpose: GPL-2.0 text for eBPF programs, milestone: M11}
+crate_rules:
+  - Each crate's public API is listed in spec/architecture.yaml under its component; the api-surface gate compares rustdoc JSON of public items to the contract list.
+  - Workspace lints deny unsafe_code except in crates in unsafe_allowlist.
+  - Workspace lints deny clippy pedantic categories selected in Cargo.toml workspace lints, warnings as errors in CI.
+unsafe_allowlist:
+  - {crate: svka-collect-windows, reason: Win32 and COM calls through the windows crate; each unsafe block wraps one API call with buffer ownership enforced by tests}
+  - {crate: svka-ebpf, reason: eBPF program context access}
+  - {crate: svka-collect-linux, reason: AF_PACKET ring mapping and setsockopt structures; each block requires a Kani or Miri test where applicable}
+format_rules:
+  allowed_knowledge_formats: [yaml, json, toml, ebnf, mmd, wit]
+  forbidden: [md, markdown, rst, adoc, txt explanatory files]
+  comments: Forbidden in Rust, YAML, TOML, and shell. The no-comments gate scans for comment tokens using language-aware lexers so string contents are not flagged.
+format_conflicts:
+  - tool: Cargo package metadata readme field
+    conflict: Expects a README file for crates.io
+    resolution: Crates are not published; publish = false in every manifest.
+  - tool: GitHub repository landing page and security policy
+    conflict: Conventionally rendered from Markdown files
+    resolution: Leave absent. Repository description and topics are set in GitHub settings. Security contact is published in the release metadata JSON. Human approval needed if a SECURITY policy file is later required.
+  - tool: rustdoc
+    conflict: Documentation comments prohibited
+    resolution: API contracts in spec; rustdoc JSON used only for the api-surface gate.
+  - tool: TOML and YAML configs requiring license headers
+    conflict: none currently
+  - tool: Third-party license notices
+    conflict: Required verbatim plain text
+    resolution: Permitted exception per constitution license_and_notice_exception.
+  - tool: eBPF program license section
+    conflict: Not a comment; a required ELF section string
+    resolution: Permitted.
+authorship:
+  rule: All commits are authored and committed by the repository owner's configured git identity. No AI co-author trailers, generated-by footers, or AI identities in commits, pull requests, or files.

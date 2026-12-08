@@ -1,0 +1,38 @@
+id: readiness
+version: 0.1.0
+definition_of_done:
+  task:
+    - All acceptance criteria of the task have passing tests whose names include the requirement ids.
+    - Required gates executed with an evidence bundle referencing the merge tree hash.
+    - No spec, test, gate, or acceptance criterion weakened; diff confined to permitted paths.
+    - Independent review recorded; security review recorded when required.
+    - Known limitations and technical debt introduced are entered in roadmap.yaml.
+  milestone:
+    - All milestone tasks done.
+    - Milestone acceptance scenarios pass in the lab profile with metrics recorded.
+    - Performance budgets relevant to the milestone measured and either met or recorded as failing with an approved plan.
+    - Spec and diagrams updated and consistent per G-SPEC.
+    - Human sign-off recorded.
+production_readiness:
+  security:
+    - External security review of collectord, IPC, parsers, plugin host completed with findings resolved or accepted.
+    - Fuzz targets ran for the configured campaign duration with no open crashes.
+    - Seccomp profiles enforced and tested.
+    - Capability sets minimal and documented in security.yaml match runtime.
+  correctness:
+    - Lab precision, recall, and false-positive targets met on all scenarios for shipped detections.
+    - Differential kernel tests pass on the supported kernel matrix.
+    - Determinism replay passes across architectures x86_64 and aarch64.
+  privacy:
+    - No-egress test passes; persistence tests show no payloads or credentials stored.
+    - Data purge command verified.
+  operations:
+    - systemd units with hardening options, watchdog, and restart policy.
+    - Upgrade and rollback procedure tested.
+    - Health output distinguishes engine health from network security.
+  release:
+    - Reproducible build verified by two builders.
+    - Artifacts signed, SBOM and provenance attached.
+    - License compliance verified by cargo-deny; third_party notices present.
+  interfaces:
+    - JSON outputs schema-versioned and validated; compatibility tests against previous minor version.

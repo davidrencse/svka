@@ -1,0 +1,23 @@
+sequenceDiagram
+  participant W as Windows APIs and ETW
+  participant C as svka-collectord
+  participant D as svkad pipe server
+  participant N as Normalizer
+  participant S as State
+  C->>W: GetAdaptersAddresses, GetIpForwardTable2, GetIpNetTable2
+  W-->>C: adapter, route, neighbor tables
+  C->>W: GetExtendedTcpTable and GetExtendedUdpTable with owner PID
+  W-->>C: socket tables
+  C->>W: NotifyRouteChange2, NotifyIpInterfaceChange, NotifyUnicastIpAddressChange
+  C->>W: start ETW sessions for Kernel-Network, Kernel-Process, DNS-Client
+  C->>D: Hello with version and build id over named pipe
+  D-->>C: Ack after client token SID check
+  loop continuous
+    W-->>C: change callbacks and ETW events
+    C->>D: CollectorBatch with sequences and EventsLost counters
+    D->>N: frames
+    N->>S: validated NormalizedEvent batch
+    S-->>S: commit epoch N and publish snapshot
+  end
+  W-->>C: change callback
+  C->>W: re-read affected table and diff

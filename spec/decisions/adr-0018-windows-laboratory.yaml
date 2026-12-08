@@ -1,0 +1,19 @@
+id: ADR-0018
+title: Laboratory without a local hypervisor
+status: accepted
+date: 2026-12-08
+owner_decision: The owner declined installing VirtualBox or any other hypervisor on their PC.
+context: Windows has no network namespaces, the owner's Windows 11 Home edition does not include Hyper-V, and the owner does not want a hypervisor installed. Attack scenarios must never run on the owner's PC or home network.
+decision: The laboratory runs on disposable GitHub-hosted runners in three tiers. Tier one, live Windows, runs on windows-latest runners and changes the runner's own configuration to reproduce what an attack looks like from the endpoint (default gateway change, resolver change, added trust anchor, proxy and WPAD change, route injection, firewall rule change). Tier two, network attacks, runs on ubuntu-latest runners where every role (gateway, DHCP, DNS, web servers, VPN server, attacker, endpoint stand-in) is a network namespace and attacks such as ARP spoofing and rogue DHCP really happen; the endpoint-side packets are recorded as pcapng with ground truth. Tier three, replay, feeds those recordings and synthesized Windows collector event streams into svka on Windows through the collector boundary. The owner's PC runs only read-only observation of svka and never runs attack scenarios.
+justification: [Nothing installed on the owner's PC, runners are disposable so changing their network configuration is safe, real attacks still happen in tier two, replay is deterministic and fast]
+alternatives:
+  - {option: VirtualBox or VMware Workstation on the owner's PC, rejected_because: declined by the owner}
+  - {option: Hyper-V, rejected_because: not available on Windows 11 Home}
+  - {option: Running attacks on the owner's real network, rejected_because: attack scenarios must never run on a real network}
+coverage_gap: ARP spoofing, rogue DHCP, and rogue access points are never performed live against a real Windows network stack. Detections for them are tested through tier three replay only, and their lab results are labeled replay so they are never reported as live-tested.
+ci: Tier one and tier three run in the windows-latest job. Tier two runs in the ubuntu-latest job and uploads recordings consumed by tier three.
+security: svka-lab refuses tier one and tier two unless the environment variable GITHUB_ACTIONS is true and the runner marker check passes, so no scenario that changes network configuration or sends attack traffic can run on the owner's PC.
+tradeoffs: [Network attacks against Windows are replay-tested rather than live, scenario runs depend on GitHub-hosted runner minutes]
+reconsider_when: The owner allows a hypervisor, or a CI provider offers Windows guests on a private virtual network.
+sources:
+  - https://docs.github.com/en/actions/using-github-hosted-runners/about-github-hosted-runners

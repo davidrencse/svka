@@ -1,0 +1,103 @@
+id: factory
+version: 0.1.0
+principle: Development is a reproducible system in which specifications drive tasks, tasks produce changes, and deterministic gates produce evidence. An agent's claim of completion is not evidence.
+task_contract:
+  fields: [task_id, feature_ids, requirement_ids, component_ids, milestone, permitted_paths, forbidden_paths, context_documents, depends_on_tasks, acceptance_criteria, required_gates, resource_budget, escalation_conditions, owner_role]
+  storage: Tasks are generated from roadmap.yaml into a task ledger file evidence/tasks.jsonl by cargo xtask plan, and are never edited by hand once started except status transitions.
+  context_rule: context_documents lists index ids from spec/index.yaml; agents load those documents plus the source files in permitted_paths and nothing else by default.
+roles:
+  - id: R-RESEARCH
+    responsibility: Answer recheck items in ADRs and research.yaml with primary sources; produce dated provenance entries.
+    permitted_paths: [spec/research.yaml, spec/decisions/]
+    cannot: [change status of an ADR to accepted]
+  - id: R-SPEC
+    responsibility: Propose spec changes as diffs with rationale and impact list.
+    permitted_paths: [spec/]
+    requires_human_approval: true
+  - id: R-PLAN
+    responsibility: Decompose milestone into tasks with dependencies and acceptance criteria drawn from spec.
+    permitted_paths: [evidence/tasks.jsonl]
+  - id: R-IMPL
+    responsibility: Implement one task within permitted_paths in an isolated worktree.
+    permitted_paths: per task
+    cannot: [edit spec, edit gates, edit tests outside task scope, add dependencies without approval record]
+  - id: R-TEST
+    responsibility: Write tests from acceptance criteria before or independently of implementation, including lab scenarios.
+    permitted_paths: [tests in task crates, fixtures/, lab/, fuzz/]
+  - id: R-SECURITY
+    responsibility: Review changes touching security.yaml scope, unsafe code, parsers, privileges, IPC, plugins.
+    output: structured review record with pass or blocking findings
+  - id: R-PERF
+    responsibility: Run benchmarks, compare to budgets and to previous baseline, flag regressions over 10 percent.
+  - id: R-REVIEW
+    responsibility: Independent code review against contracts, ontology, and constitution.
+  - id: R-VERIFY
+    responsibility: Independent re-execution of gates in a clean environment; signs the evidence bundle. Must not be the same agent instance as R-IMPL for the task.
+multi_agent_policy: Roles are distinct responsibilities, not necessarily distinct agents. A single agent may hold R-PLAN, R-IMPL, R-TEST for small tasks. R-VERIFY and R-SECURITY must be independent of R-IMPL for any task touching privileged, parser, IPC, plugin, or enforcement code.
+workflow:
+  - {step: 1, name: refine requirements, actor: human with R-SPEC, output: spec diff}
+  - {step: 2, name: establish specification, actor: human approval, output: merged spec change}
+  - {step: 3, name: validate architecture, actor: R-REVIEW, gate: architecture gate passes on spec}
+  - {step: 4, name: decompose, actor: R-PLAN, output: tasks with dependencies}
+  - {step: 5, name: assign, actor: orchestrator, rule: no two concurrent tasks with overlapping permitted_paths}
+  - {step: 6, name: implement, actor: R-IMPL and R-TEST, isolation: git worktree per task}
+  - {step: 7, name: deterministic verification, actor: cargo xtask verify, output: evidence bundle}
+  - {step: 8, name: collect evidence, actor: R-VERIFY, output: signed evidence bundle}
+  - {step: 9, name: independent review, actor: R-REVIEW and R-SECURITY when required}
+  - {step: 10, name: bounded iteration, rule: at most 3 repair cycles per task, then escalate to human}
+  - {step: 11, name: integrate, rule: merge only with passing evidence bundle referencing the merge commit's tree hash}
+  - {step: 12, name: update knowledge, actor: R-SPEC, output: known limitations and technical debt entries in spec/roadmap.yaml}
+  - {step: 13, name: revalidate contracts, actor: cargo xtask verify --contracts}
+verification:
+  entry_point: cargo xtask verify
+  profiles:
+    quick: [fmt, no-comments, no-markdown, spec-schema, ontology-lint, clippy, unit]
+    full: [quick, api-surface, architecture, deny, vet, test-all, proptest, kani, fuzz-smoke, bench-compare, determinism-replay]
+    lab: [full, lab-scenarios, differential-kernel]
+    release: [lab, reproducible-build, sbom, sign]
+  gates:
+    - {id: G-FMT, check: cargo fmt --check}
+    - {id: G-NOCOMMENT, check: language-aware scan for comments in rs, toml, yaml, sh files}
+    - {id: G-NOMD, check: no files with Markdown extensions anywhere in the tree}
+    - {id: G-SPEC, check: every spec file parses and validates against its meta-schema in xtask; cross-references resolve}
+    - {id: G-ONTOLOGY, check: schema field names and CLI output keys use ontology terms; forbidden synonyms absent}
+    - {id: G-CLIPPY, check: cargo clippy --workspace --all-targets with workspace lint config and -D warnings}
+    - {id: G-API, check: public items in rustdoc JSON equal the component contract lists}
+    - {id: G-ARCH, check: cargo metadata dependency graph satisfies architecture#dependency_rules}
+    - {id: G-DENY, check: cargo deny check}
+    - {id: G-VET, check: cargo vet}
+    - {id: G-TEST, check: cargo test --workspace --locked}
+    - {id: G-PROP, check: proptest suites with fixed seeds recorded in evidence}
+    - {id: G-KANI, check: cargo kani on harness list}
+    - {id: G-FUZZ, check: each fuzz target for a fixed time budget on PRs, longer nightly; crashes block}
+    - {id: G-BENCH, check: criterion compared to stored baseline; regression over 10 percent blocks unless approved}
+    - {id: G-REPLAY, check: replay of every fixture twice and across two build configurations yields identical findings}
+    - {id: G-LAB, check: lab scenarios with metric thresholds from lab.yaml}
+    - {id: G-DIFF-KERNEL, check: forwarding model versus kernel differential tests}
+    - {id: G-NOEGRESS, check: lab asserts engine opened no outbound sockets with active features disabled}
+    - {id: G-DECRYPT-DIFF, check: decrypted bytes per flow equal tshark output for the laboratory capture corpus with the same key logs}
+    - {id: G-REPRO, check: two independent builds produce identical artifact hashes}
+  evidence_bundle:
+    format: JSON validated by spec/schemas/core.schema.json#/$defs/VerificationEvidence
+    fields: [source_revision, tree_hash, dirty, toolchain, host, config_hash, profile, gates with command, exit_code, duration_ms, output_digest, metrics, started_at, finished_at, verifier_identity]
+    rule: Results are produced only by executing gates. A gate not executed is recorded as not_run, never as passed.
+failure_containment:
+  - {failure: Hallucinated API, control: compile and api-surface gates; dependency docs checked by R-REVIEW against crate source}
+  - {failure: Architectural drift, control: G-ARCH and G-API}
+  - {failure: Unnecessary dependency, control: G-DENY bans list plus approval record requirement}
+  - {failure: Context exhaustion, control: task-scoped context documents and permitted paths}
+  - {failure: Conflicting concurrent changes, control: non-overlapping permitted paths and rebase-before-verify}
+  - {failure: Incomplete implementation, control: G-NOCOMMENT forbids TODO markers; unimplemented and todo macros denied by clippy configuration}
+  - {failure: Fabricated verification, control: evidence produced by xtask and re-executed by R-VERIFY; CI is source of truth}
+  - {failure: Security regression, control: R-SECURITY review and fuzz gates}
+  - {failure: Unbounded repair loop, control: 3 cycles then escalation}
+  - {failure: Specification violation, control: acceptance tests derived from spec ids; tests reference requirement ids in test names}
+  - {failure: Scope expansion, control: diff outside permitted_paths fails the task gate}
+  - {failure: Silent weakening, control: protected paths spec/, xtask/, .github/, deny.toml, supply-chain/ require human approval via CODEOWNERS-equivalent branch protection}
+human_oversight_ref: constitution#human_oversight_required_for
+ci_cd:
+  pull_request: quick and full profiles on Linux; lab profile on a privileged Linux runner
+  nightly: lab profile, extended fuzzing, kernel matrix
+  release: release profile, tag signed by owner, artifacts signed, SBOM and provenance attached
+  branch_protection: main requires passing verify and lab workflows and owner approval
+  authorship: Commits use the owner's git identity only; no AI attribution lines.

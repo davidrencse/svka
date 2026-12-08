@@ -1,0 +1,83 @@
+id: lab
+version: 0.1.0
+realization:
+  decision_ref: ADR-0018
+  local_hypervisor: none, declined by the owner
+  tiers:
+    - {id: live_windows, runner: windows-latest, method: svka runs on the runner while scenarios change the runner's own network and trust configuration}
+    - {id: network_attack, runner: ubuntu-latest, method: every role in the topologies below is a network namespace, attacks really happen, and the endpoint namespace records pcapng plus ground truth}
+    - {id: replay, runner: windows-latest, method: tier network_attack recordings and synthesized Windows collector event streams are fed to svka through the collector boundary}
+  mapping: In each topology below the namespace named endpoint is the recording point for tier network_attack. Windows results for those topologies come from tier replay and are labeled replay. From M11 the Linux adapter runs live in the endpoint namespace.
+  ci_subset:
+    scenarios: [S-WIN-BASE-01, S-WIN-ATTR-01, S-WIN-ATTR-02, S-WIN-DNS-01, S-NOEGRESS-01]
+    runner: GitHub windows-latest runners
+safety:
+  - The lab runs only on disposable GitHub-hosted runners. svka-lab refuses any scenario that changes network configuration or sends attack traffic unless GITHUB_ACTIONS is true and the runner marker check passes. The owner's PC only runs read-only observation.
+  - All attacker namespaces connect only to lab bridges. No lab interface is bridged to a physical interface.
+  - Attack tooling (arpspoof-equivalent packet writers, rogue dnsmasq, mitmproxy, Bettercap) runs only inside attacker namespaces and is installed only in the lab image.
+metrics:
+  - {id: M-PREC, definition: true positive findings divided by all findings for labeled scenario events}
+  - {id: M-REC, definition: true positive findings divided by labeled positive events}
+  - {id: M-FPR, definition: findings on scenarios labeled benign divided by benign scenario runs}
+  - {id: M-TTD, definition: time from ground-truth event injection to finding emission, p50 and p99}
+  - {id: M-CPU, definition: engine CPU seconds per scenario wall second}
+  - {id: M-RSS, definition: peak RSS per engine process}
+  - {id: M-ATTR, definition: fraction of ground-truth flows attributed to correct process identity}
+labeling: Each scenario's driver emits a ground-truth JSONL stream of injected events with monotonic timestamps from the same clock as the engine, written outside engine-readable paths.
+topologies:
+  - id: T-HOME
+    namespaces: [endpoint, lan_gw, wan, dns_upstream, web_a, web_b]
+    links: [endpoint to lan bridge, lan_gw to lan bridge, lan_gw to wan bridge with NAT, dns_upstream, web_a, web_b on wan bridge]
+    services: [dnsmasq on lan_gw as DHCP and forwarding resolver, unbound on dns_upstream, nginx with lab CA certificates on web_a and web_b]
+    dual_stack: true
+  - id: T-HOME-ATTACKER
+    extends: T-HOME
+    adds: [attacker namespace on lan bridge]
+  - id: T-VPN
+    extends: T-HOME
+    adds: [vpn_server namespace on wan with WireGuard peer and NAT to a vpn_wan bridge hosting a second resolver]
+  - id: T-DUALGW
+    extends: T-HOME
+    adds: [second gateway lan_gw2 with failover controlled by driver]
+scenarios:
+  - {id: S-WIN-BASE-01, platform: windows, topology: T-HOME, ground_truth: Get-NetTCPConnection, Get-NetUDPEndpoint, Get-NetRoute, Get-NetNeighbor, Get-NetIPConfiguration captured at the same instant, expected: snapshot entities equal ground truth after normalization, acceptance: exact equality for routes, adapters, addresses, listening sockets; connections compared with a tolerance for those opened or closed between captures, recorded as such}
+  - {id: S-WIN-ATTR-01, platform: windows, topology: T-HOME, ground_truth: 50 long-lived connections from 10 labeled test processes, acceptance: M-ATTR at least 0.99 and zero misattributions}
+  - {id: S-WIN-ATTR-02, platform: windows, topology: T-HOME, milestone: M2, ground_truth: 200 connections per second from processes living under 50 ms, acceptance: M-ATTR at least 0.99 with ETW; snapshot-only mode reports unknown rather than a wrong process}
+  - {id: S-WIN-DNS-01, platform: windows, topology: T-HOME, milestone: M2, ground_truth: Labeled processes resolve labeled names through the DNS Client service and one process sends raw UDP 53 queries, expected: per-process DNS observations for the first group and a flow-level resolver observation with unknown query content for the raw sender}
+  - {id: S-NORMAL-01, topology: T-HOME, ground_truth: Browsing workload WL-BROWSE for 10 min, expected_findings: [], expected_non_findings: [D-ARP-01, D-GW-01, D-DNS-02, D-ROUTE-01], fp_tolerance: 0, acceptance: zero suspected or confirmed findings; info findings allowed}
+  - {id: S-BASE-01, platform: linux, milestone: M11, topology: T-HOME, ground_truth: ip -j outputs in endpoint namespace, expected: snapshot entities equal ground truth for links, addresses, routes, rules, neighbors, acceptance: exact equality after normalization}
+  - {id: S-ATTR-01, platform: linux, milestone: M11, topology: T-HOME, ground_truth: 50 long-lived connections from 10 labeled processes, acceptance: M-ATTR at least 0.99 and zero misattributions}
+  - {id: S-ATTR-02, platform: linux, milestone: M11, topology: T-HOME, ground_truth: 200 connections per second from processes living under 50 ms, acceptance: M-ATTR at least 0.99 with eBPF; degraded mode reports unknown rather than wrong process, fn_limitation: procfs mode misses most short-lived processes and must report unknown}
+  - {id: S-MITM-ARP-01, topology: T-HOME-ATTACKER, ground_truth: Attacker poisons endpoint's gateway entry at t=60 s, expected_findings: [D-ARP-01 suspected confidence at least medium, D-GW-01], acceptance: M-REC 1.0 over 20 runs and M-TTD p99 under 5 s}
+  - {id: S-FAILOVER-01, topology: T-DUALGW, ground_truth: Legitimate failover to declared second gateway, expected_findings: [D-GW-01 at most low confidence when gateway declared], expected_non_findings: [D-ARP-01 above low], acceptance: no medium or high confidence MITM findings}
+  - {id: S-ROGUE-GW-01, topology: T-HOME-ATTACKER, ground_truth: Attacker answers DHCP faster with itself as router, expected_findings: [D-DHCP-01, D-GW-01], acceptance: both emitted within 10 s}
+  - {id: S-MITM-RA-01, topology: T-HOME-ATTACKER, ground_truth: Attacker sends RA with higher preference and RDNSS, expected_findings: [D-NDP-01]}
+  - {id: S-MITM-DHCP-01, topology: T-HOME-ATTACKER, ground_truth: Second DHCP server offering option 121 routes, expected_findings: [D-DHCP-01 H1 and H3]}
+  - {id: S-MITM-ICMP-01, topology: T-HOME-ATTACKER, ground_truth: Redirects sent with accept_redirects on then off, expected_findings: [D-ICMP-01 high when on, low when off]}
+  - {id: S-TLS-ROOT-01, topology: T-HOME, ground_truth: Lab CA added to system anchors outside package manager, expected_findings: [D-ROOT-01 high]}
+  - {id: S-TLS-MITM-01, topology: T-HOME-ATTACKER, ground_truth: mitmproxy transparent interception with its CA installed, pin set configured for web_a, expected_findings: [D-TLS-02 confirmed_compromise for web_a, D-ROOT-01], milestone: M8}
+  - {id: S-PLAINTEXT-01, topology: T-HOME, ground_truth: Application under TLS requirement sends HTTP on 80, expected_findings: [D-TLS-01 confirmed_violation]}
+  - {id: S-DNS-RESOLVER-01, topology: T-HOME, ground_truth: Process queries dns_upstream directly bypassing approved resolver, expected_findings: [D-DNS-01 confirmed_violation attributed to the process]}
+  - {id: S-DNS-SPOOF-01, topology: T-HOME-ATTACKER, ground_truth: Attacker races spoofed responses, expected_findings: [D-DNS-02 Q1]}
+  - {id: S-CAPTIVE-01, topology: T-HOME, ground_truth: Gateway redirects all names to portal address, expected_findings: [D-WIFI-02 info], expected_non_findings: [D-DNS-02 above low]}
+  - {id: S-ROUTE-CHANGE-01, topology: T-HOME, ground_truth: More-specific route to web_a via attacker-controlled next hop inserted by a labeled process, expected_findings: [D-ROUTE-01, D-CFG-01]}
+  - {id: S-VPN-LEAK-V4-01, topology: T-VPN, ground_truth: Application bound to physical interface sends to web_a while tunnel required, expected_findings: [D-VPN-01 confirmed_violation]}
+  - {id: S-VPN-LEAK-V6-01, topology: T-VPN, ground_truth: Tunnel carries IPv4 only while IPv6 default route remains on physical interface, expected_findings: [D-VPN-01 for IPv6 flows, D-VPN-03 formal counterexample with IPv6 header]}
+  - {id: S-VPN-DNS-LEAK-01, topology: T-VPN, ground_truth: resolv.conf still points to lan_gw after tunnel up, expected_findings: [D-VPN-02]}
+  - {id: S-VPN-KILLSWITCH-01, topology: T-VPN, ground_truth: Tunnel interface deleted; firewall without kill-switch, then with kill-switch, expected_findings: [D-VPN-03 violated then holds]}
+  - {id: S-SEGMENTATION-01, topology: T-HOME, ground_truth: Policy isolates endpoint from management prefix; route and firewall permit it, expected_findings: [PR-ISOLATE violated with counterexample]}
+  - {id: S-FW-VIOLATION-01, topology: T-HOME, ground_truth: Listening service on 0.0.0.0 with input chain accept from lan, expected_findings: [D-SURF-01 reachable from link]}
+  - {id: S-BEACON-01, topology: T-HOME, ground_truth: Process connects every 60 s plus or minus 2 s for 30 min and a benign updater every 3600 s, expected_findings: [D-IDS-02 for the beacon], acceptance: updater suppressed by allowlist in policy}
+  - {id: S-MALFORMED-01, topology: T-HOME-ATTACKER, ground_truth: Fuzzed DNS, DHCP, ARP, TLS ClientHello packets at 5000 packets per second, expected: no crash, parse error counters increase, no findings with class above suspected caused solely by malformed packets}
+  - {id: S-THROUGHPUT-01, topology: T-HOME, ground_truth: WL-STRESS, expected: budgets in performance.yaml or load shedding with counted drops and visibility limitations}
+  - {id: S-TELEMETRY-LOSS-01, topology: T-HOME, ground_truth: Ring buffer shrunk to force drops during S-MITM-ARP-01, expected: visibility limitation emitted and listed in finding limitations; never a clean result for the dropped interval}
+  - {id: S-COLLECTOR-FAIL-01, topology: T-HOME, ground_truth: collectord killed at t=30 s, expected: health impaired within 3 ticks, restart, resync, limitation for the gap}
+  - {id: S-CAPTURE-01, platform: windows, topology: T-HOME, milestone: M3, ground_truth: Workload with known marker strings in plaintext HTTP for 2 h with caps set to 200 MiB and 1 h, expected: store never exceeds caps, oldest segments deleted, marker strings absent from all files on disk, svka contents shows them for retained flows}
+  - {id: S-KEYLOG-01, platform: windows, topology: T-HOME, milestone: M4, ground_truth: Firefox and Chrome with key logging fetch pages with known content from web_a over TLS 1.2, TLS 1.3, and HTTP/3, expected: decrypted request lines and response sizes equal server logs; a SChannel client to the same server shows contents unknown with reason no_key_export}
+  - {id: S-PQ-01, platform: windows, topology: T-HOME, milestone: M4, ground_truth: web_a offers only classical groups, web_b offers a hybrid post-quantum group, plus one plaintext HTTP server, expected: flows classed classical, post_quantum_hybrid, and plaintext respectively}
+  - {id: S-NOEGRESS-01, topology: T-HOME, ground_truth: Engine runs 10 min with active features disabled, expected: zero engine-originated packets on any lab link}
+verification_commands:
+  run_all: cargo xtask lab run --all --runs 20
+  run_one: cargo xtask lab run S-MITM-ARP-01 --runs 20
+  report: cargo xtask lab report --format json
+diagram_ref: diagrams/network-laboratory-topology.mmd

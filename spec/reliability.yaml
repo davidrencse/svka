@@ -1,0 +1,39 @@
+id: reliability
+version: 0.1.0
+health_model:
+  engine_health_states: [healthy, degraded, impaired, failed]
+  definitions:
+    healthy: All enabled collectors running, no drops in the last health window, all analyzers within budget.
+    degraded: Any visibility limitation active or load shedding level at least 1.
+    impaired: Any mandatory collector unavailable or any analyzer disabled.
+    failed: State model not advancing for 3 ticks or IPC disconnected beyond retry budget.
+  principle: Engine health and network security are reported separately. A healthy engine says nothing about whether the network is secure, and the CLI renders them in separate sections.
+failure_modes:
+  - {id: FM-01, failure: Collector crash, detection: supervisor thread join or IPC heartbeat loss, response: restart with exponential backoff 1 s to 60 s capped at 10 attempts per hour, then mark collector unavailable, visibility: limitation for collector scope}
+  - {id: FM-02, failure: Unsupported kernel feature, detection: capability probe at start, response: degraded mode per platforms#linux_minimums}
+  - {id: FM-03, failure: Missing permissions, detection: EPERM on open, response: continue with remaining collectors}
+  - {id: FM-04, failure: Interface added, removed, or renamed, detection: link events, response: entity lifecycle update; interface identity keyed by ifindex and netns, rename tracked as attribute change}
+  - {id: FM-05, failure: Network roaming, detection: link down and up, address change, SSID change, response: network profile switch; baselines are per profile; detections requiring history suppress for warm-up window and say so}
+  - {id: FM-06, failure: VPN disconnection, detection: tunnel link down or xfrm state removal, response: immediate re-run of D-VPN-01 and D-VPN-03 on current configuration}
+  - {id: FM-07, failure: Sleep and resume, detection: power resume notification on Windows or CLOCK_BOOTTIME minus CLOCK_MONOTONIC jump on Linux, response: full resync of netlink state, epoch marked discontinuous, time-window detectors reset windows}
+  - {id: FM-08, failure: Netlink ENOBUFS, detection: recv error, response: full redump and diff, limitation for the gap interval}
+  - {id: FM-09, failure: eBPF ring buffer overflow, detection: per-CPU drop counter, response: counted, limitation, possible snapshot resync}
+  - {id: FM-10, failure: Malformed packet, detection: parser error, response: count by kind; never crash; sample of error kinds in health}
+  - {id: FM-11, failure: Plugin trap or timeout, detection: Wasmtime trap or fuel exhaustion, response: disable plugin after 3 consecutive failures, finding of category engine}
+  - {id: FM-12, failure: Policy compilation failure on reload, detection: diagnostics, response: keep last good compiled policy, report failure, never run without policy silently}
+  - {id: FM-13, failure: Verification timeout or bound exceeded, detection: bound, response: unknown result with reason}
+  - {id: FM-14, failure: Memory pressure, detection: RSS sampling and allocation accounting, response: load shedding levels then cache eviction}
+  - {id: FM-15, failure: Corrupted configuration or journal, detection: schema validation and hash chain check, response: refuse to load corrupted segment, keep running in memory, report}
+  - {id: FM-16, failure: Wall clock change, detection: realtime versus monotonic delta, response: events carry both clocks; ordering uses monotonic and boot id; wall time displayed with a clock-discontinuity marker}
+  - {id: FM-17, failure: System restart, detection: new boot_id, response: process identities from previous boot are closed; baselines persist if enabled}
+  - {id: FM-18, failure: svkad crash in DM-SERVICE, detection: systemd watchdog, response: restart; collectord buffers up to its bound then drops with counts}
+timestamps:
+  fields: [boot_id, monotonic_ns, realtime_ns, source_clock]
+  boot_id_windows: derived from the OS-reported system boot time hashed to a UUID; mechanism to verify at M1
+  monotonic_windows: QueryPerformanceCounter in nanoseconds, with QueryUnbiasedInterruptTime to detect sleep
+  ordering: Total order within a boot by (monotonic_ns, collector sequence, collector id). Cross-boot order by boot sequence recorded in journal.
+  nondeterministic_fields: [realtime_ns, receipt_monotonic_ns]
+retries:
+  rule: Every retry loop has a maximum attempt count and a maximum elapsed time, both configurable and reported.
+metrics:
+  exposure: Prometheus text format is not exposed over the network; svka health --json reports counters, gauges, and histograms.

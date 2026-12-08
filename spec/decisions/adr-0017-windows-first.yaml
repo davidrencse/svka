@@ -1,0 +1,23 @@
+id: ADR-0017
+title: Windows 11 as the initial platform
+status: accepted
+date: 2026-12-08
+supersedes: ADR-0002
+context: The owner wants to use svka on their own Windows 11 Home laptop. A Linux-first plan would leave that machine unanalyzable until M11, and running svka inside a Linux virtual machine would only observe the virtual machine's network.
+decision: Windows 11 is the first and reference platform. Linux follows at M11. The core stays platform-independent behind the PlatformAdapter trait and is compiled and tested on both platforms from M1.
+justification:
+  - svka is usable on the owner's endpoint from M1.
+  - Observation needs no kernel driver. Per-process sockets come from IP Helper, per-process DNS from the DNS-Client ETW provider, connection events from Kernel-Network ETW, firewall state from COM and WFP enumeration.
+  - The evidence model, state, assertion store, graph, policy, findings, and CLI are platform-independent, so Linux remains a collector and formal-model port.
+alternatives:
+  - {option: Linux first, rejected_because: the owner's machine would not be covered until M11}
+  - {option: Both platforms at once, rejected_because: doubles collector and lab work before the first usable release}
+security: Windows services under virtual service accounts and named pipes with DACLs replace Linux capabilities and Unix sockets. Seccomp has no direct equivalent; AppContainer for the parser is evaluated at M3.
+performance: ETW is designed for low-overhead continuous tracing; budgets in performance.yaml apply unchanged.
+maintenance: Windows API bindings through the windows crate; ETW through ferrisetw (ADR-0019).
+licensing: No effect on ADR-0016. Npcap is never bundled; users install it under its own license.
+tradeoffs: [Laboratory needs virtual machines and is slower than namespaces, Packet-level MITM indicators need optional Npcap, Formal model covers a smaller documented subset, Enforcement out of scope without a signed driver]
+reconsider_when: ETW or IP Helper cannot deliver M1 or M2 acceptance criteria, or Microsoft restricts the required providers.
+sources:
+  - https://docs.velociraptor.app/artifact_references/pages/windows.etw.dns/
+  - https://www.nirsoft.net/utils/dns_lookup_view.html

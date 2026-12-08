@@ -1,0 +1,83 @@
+policy_file      = header , { import | set_decl | zone_decl | policy_decl } ;
+header           = "svka-policy" , version , ";" ;
+version          = integer , "." , integer ;
+import           = "import" , string , [ "as" , ident ] , ";" ;
+
+set_decl         = "set" , ident , ":" , set_type , "=" , "{" , [ literal , { "," , literal } , [ "," ] ] , "}" , ";" ;
+set_type         = "address" | "prefix" | "domain" | "domain_suffix" | "application" | "resolver"
+                 | "gateway" | "certificate_authority" | "interface" | "port" | "port_range"
+                 | "ssid" | "bssid" | "proxy" | "tunnel" | "user" ;
+
+zone_decl        = "zone" , ident , "{" , { zone_item } , "}" ;
+zone_item        = ( "member" , entity_selector , ";" )
+                 | ( "trust" , property , { "," , property } , ";" ) ;
+property         = "confidentiality" | "integrity" | "authenticity" | "availability" ;
+
+policy_decl      = "policy" , ident , [ "priority" , integer ] , "{" , { rule } , "}" ;
+rule             = require_rule | forbid_rule | access_rule | raise_rule | config_rule | assume_rule ;
+
+require_rule     = "require" , flow_selector , requirement , [ mode_clause ] , ";" ;
+requirement      = ( "via" , path_target )
+                 | ( "encryption" , encryption_spec )
+                 | ( "dns" , "via" , ident , [ "transport" , transport_list ] )
+                 | ( "gateway" , "in" , ident )
+                 | ( "resolver" , "in" , ident )
+                 | ( "confidentiality" , "from" , observer_spec ) ;
+path_target      = ident | ( "interface" , ident ) | ( "tunnel" , ident ) ;
+encryption_spec  = "tls" , [ "min_version" , tls_version ] | "any" ;
+tls_version      = "1.2" | "1.3" ;
+transport_list   = transport , { "," , transport } ;
+transport        = "udp53" | "tcp53" | "dot" | "doh" | "doq" ;
+observer_spec    = "observer_class" , ident | "zone" , ident ;
+
+forbid_rule      = "forbid" , condition , [ mode_clause ] , ";" ;
+condition        = builtin_condition | flow_selector , "->" , entity_selector ;
+builtin_condition= "plaintext_http" | "plaintext_credentials" | "vpn_bypass" | "dns_leak"
+                 | "unapproved_resolver" | "accept_icmp_redirects" | "untrusted_root"
+                 | "exposed_listener" , [ "on" , entity_selector ] ;
+
+access_rule      = ( "allow" | "deny" ) , flow_selector , "->" , entity_selector , [ "via" , path_target ] , [ mode_clause ] , ";" ;
+
+raise_rule       = "raise" , "on" , event , [ "when" , predicate ] , [ "severity" , severity ] , [ "notify" , ident ] , ";" ;
+event            = ident , { "." , ident } ;
+severity         = "info" | "low" | "medium" | "high" | "critical" ;
+
+config_rule      = "configure" , qualified_ident , "=" , value , ";" ;
+assume_rule      = "assume" , ident , ":" , string , ";" ;
+
+mode_clause      = "in" , mode , [ "," , mode ] ;
+mode             = "observed" | "modeled" ;
+
+flow_selector    = flow_atom , { ( "and" | "or" ) , flow_atom } ;
+flow_atom        = "outbound" | "inbound" | "all_traffic"
+                 | ( "application" , ( ident | string ) )
+                 | ( "from" , entity_selector )
+                 | ( "to" , entity_selector )
+                 | ( "protocol" , ( "tcp" | "udp" | "icmp" | "quic" ) )
+                 | ( "port" , ( integer | ident ) )
+                 | ( "family" , ( "ipv4" | "ipv6" ) )
+                 | ( "not" , flow_atom )
+                 | ( "(" , flow_selector , ")" ) ;
+
+entity_selector  = ident | literal | ( "zone" , ident ) | "internet" | "local_network" | "loopback" ;
+
+predicate        = comparison , { ( "and" | "or" ) , comparison } ;
+comparison       = qualified_ident , cmp_op , value ;
+cmp_op           = "==" | "!=" | "<" | "<=" | ">" | ">=" | "in" ;
+
+value            = literal | ident | duration | integer ;
+duration         = integer , ( "ms" | "s" | "m" | "h" | "d" ) ;
+literal          = string | ipv4_prefix | ipv6_prefix | integer ;
+qualified_ident  = ident , { "." , ident } ;
+ident            = letter , { letter | digit | "_" } ;
+string           = '"' , { character - '"' } , '"' ;
+integer          = digit , { digit } ;
+ipv4_prefix      = integer , "." , integer , "." , integer , "." , integer , [ "/" , integer ] ;
+ipv6_prefix      = hex_group , { ":" | hex_group } , [ "/" , integer ] ;
+hex_group        = hex_digit , { hex_digit } ;
+letter           = "a" | "b" | "c" | "d" | "e" | "f" | "g" | "h" | "i" | "j" | "k" | "l" | "m"
+                 | "n" | "o" | "p" | "q" | "r" | "s" | "t" | "u" | "v" | "w" | "x" | "y" | "z"
+                 | "A" | "B" | "C" | "D" | "E" | "F" | "G" | "H" | "I" | "J" | "K" | "L" | "M"
+                 | "N" | "O" | "P" | "Q" | "R" | "S" | "T" | "U" | "V" | "W" | "X" | "Y" | "Z" ;
+digit            = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" ;
+hex_digit        = digit | "a" | "b" | "c" | "d" | "e" | "f" | "A" | "B" | "C" | "D" | "E" | "F" ;

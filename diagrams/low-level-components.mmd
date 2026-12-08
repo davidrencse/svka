@@ -1,0 +1,48 @@
+flowchart LR
+  subgraph crates
+    model["svka-model"]
+    collect["svka-collect-windows, later svka-collect-linux"]
+    ebpf["svka-ebpf, Linux only, M11"]
+    ipc["svka-ipc"]
+    normalize["svka-normalize"]
+    parse["svka-parse"]
+    state["svka-state"]
+    assertc["svka-assert"]
+    analyze["svka-analyze"]
+    graph["svka-graph"]
+    policy["svka-policy"]
+    verify["svka-verify"]
+    findings["svka-findings"]
+    health["svka-health"]
+    journal["svka-journal"]
+    daemon["svka-daemon"]
+    cli["svka-cli"]
+  end
+  collect --> model
+  ebpf -.->|"shared record layouts"| collect
+  ipc --> model
+  normalize --> model
+  parse --> model
+  state --> model
+  assertc --> model
+  analyze --> state
+  analyze --> assertc
+  graph --> assertc
+  policy --> model
+  policy --> verify
+  verify --> state
+  findings --> assertc
+  health --> model
+  journal --> findings
+  daemon --> ipc
+  daemon --> normalize
+  daemon --> parse
+  daemon --> analyze
+  daemon --> graph
+  daemon --> policy
+  daemon --> findings
+  daemon --> health
+  daemon --> journal
+  daemon --> collect
+  cli --> daemon
+  cli --> collect

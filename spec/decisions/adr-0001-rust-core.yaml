@@ -1,0 +1,17 @@
+id: ADR-0001
+title: Rust for the core engine and collectors
+status: accepted
+date: 2026-12-08
+context: The engine parses hostile input, runs continuously, and holds privileges in one process. Memory safety and predictable resource use are primary requirements.
+decision: Implement all components in Rust stable with edition 2024, pinned via rust-toolchain.toml. eBPF programs in Rust via Aya.
+justification: [Memory safety without garbage collection pauses, strong type system for encoding evidence classes, mature ecosystem for netlink, serialization, BDDs, Wasm hosting, fuzzing, and model checking with Kani]
+alternatives:
+  - {option: Go, rejected_because: GC and runtime footprint acceptable but weaker type-level guarantees and eBPF loaders rely on C or code generation; cgo for some facilities}
+  - {option: C or C++, rejected_because: memory safety risk in parsers is the dominant historical failure mode of this tool class}
+  - {option: Zig, rejected_because: ecosystem maturity for required libraries}
+security: Unsafe code limited to allowlisted crates; cargo-geiger style accounting in CI.
+performance: Native code, zero-cost abstractions, no GC.
+maintenance: Rust MSRV policy of latest stable minus two releases; toolchain bump is a reviewed change.
+licensing: Rust toolchain is MIT/Apache-2.0.
+tradeoffs: Longer compile times; smaller pool of eBPF-in-Rust expertise than C.
+reconsider_when: A required platform facility has no workable Rust binding and FFI cost exceeds a reimplementation.

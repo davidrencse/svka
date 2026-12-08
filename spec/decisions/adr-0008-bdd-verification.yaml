@@ -1,0 +1,19 @@
+id: ADR-0008
+title: BDD-based header-space verification with atomic predicates; SMT as optional secondary
+status: accepted
+date: 2026-12-08
+recheck: Evaluate biodivine-lib-bdd and oxidd for variable count, API stability, and performance on B-VERIFY-01 before acceptance; evaluate z3 crate build requirements on all CI platforms.
+context: Endpoint configurations are small rule lists with prefix, range, and equality matches.
+decision: Primary backend is a pure-Rust BDD library with atomic predicate partitioning. Z3 through an optional cargo feature provides differential testing and failure-combination quantification.
+justification: [Exact for supported semantics, canonical representation enables equality and counterexample extraction, no C++ dependency in default build]
+alternatives:
+  - {option: SMT only, rejected_because: C++ dependency and less predictable latency for continuous incremental checks}
+  - {option: SAT, rejected_because: needs encoding layer equivalent to SMT bit-vectors with fewer tools}
+  - {option: Explicit packet enumeration, rejected_because: incomplete}
+  - {option: Model checking, rejected_because: no temporal behavior in the static configuration model; reserved for enforcement transaction protocols}
+security: Bounded node counts and timeouts.
+performance: Benchmarked in B-VERIFY-01.
+maintenance: Model semantics must track kernel behavior; differential testing against the kernel is the guard.
+licensing: Candidate BDD libraries are MIT; Z3 is MIT.
+tradeoffs: BDD blowup is possible for adversarially structured rule sets; handled by bounds and unknown results.
+reconsider_when: B-VERIFY-01 exceeds latency budgets on realistic configurations.

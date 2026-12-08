@@ -1,0 +1,17 @@
+id: ADR-0002
+title: Linux as the initial platform
+status: superseded
+superseded_by: ADR-0017
+date: 2026-12-08
+context: Visibility, ground-truth testing, and distribution constraints differ by OS. The development workstation is Windows 11.
+decision: Linux is the first and reference platform. The core is platform-independent behind the PlatformAdapter trait. Windows is the second platform per UD-003.
+justification: [Open structured kernel interfaces, network namespaces for deterministic laboratories, eBPF for kernel-context attribution, CI availability]
+alternatives:
+  - {option: Windows first, rejected_because: per-flow interception needs WFP callout drivers with attestation signing; lab determinism requires VMs}
+  - {option: macOS first, rejected_because: Network Extension entitlements and notarization gate development and distribution}
+security: Linux capabilities allow fine-grained privilege separation.
+performance: eBPF in-kernel filtering reduces event volume.
+maintenance: Development requires a Linux VM, WSL2, or remote Linux environment for collector and lab work.
+licensing: eBPF programs using GPL-only helpers must declare GPL-compatible license strings.
+tradeoffs: The developer's own Windows endpoint is not analyzable until M11.
+reconsider_when: The project's primary user base is determined to be Windows desktops and an ETW-based adapter proves sufficient for M1 to M4 requirements.

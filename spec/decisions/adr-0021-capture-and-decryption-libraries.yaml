@@ -1,0 +1,42 @@
+id: ADR-0021
+title: Libraries and process layout for packet capture, capture files, and TLS and QUIC decryption
+status: accepted
+date: 2026-12-08
+recheck: Confirm current versions, maintenance, and licenses of pcap, pcap-file, etherparse, RustCrypto crates, hpack decoders, and rtshark at M3 start; confirm PacketPilot license before reading its source as reference.
+context: Content capture and key-log decryption (ADR-0020) need Npcap access, a capture file format, packet parsing, and TLS 1.2, TLS 1.3, and QUIC decryption. Npcap must stay optional, and no mature Rust library for passive key-log decryption was found.
+findings:
+  - {item: pcap crate from the rust-pcap project, status: established, note: Wraps libpcap and uses Npcap on Windows; building requires the Npcap SDK libraries via the LIB environment variable; MIT OR Apache-2.0}
+  - {item: pcap-file, status: established, note: Pure Rust reading and writing of pcap and pcapng in 2.x; 3.0 was at release candidate}
+  - {item: etherparse, status: established, note: Pure Rust zero-allocation parsing of Ethernet, IPv4, IPv6, TCP, UDP; IP fragment reassembly allocates}
+  - {item: Passive key-log decryption in Rust, status: no mature library found, note: PacketPilot contains a Rust TLS 1.2 and 1.3 key-log decryptor; ecapture_decryptor is a Go library for TLS and QUIC; Wireshark and tshark are the reference implementations}
+  - {item: rtshark, status: established, note: Rust wrapper that runs a user-installed tshark process; tshark decrypts with the tls.keylog_file preference}
+  - {item: Npcap free license, status: verify_before_reliance, note: Free edition is limited to five systems and forbids redistribution; OEM licenses remove these limits; svka never bundles Npcap and the user installs it}
+decision:
+  process_layout: A separate helper executable svka-capture.exe links the pcap crate and is the only svka binary that depends on wpcap.dll. svka-collectord starts it only when Npcap is detected and receives packets over a named pipe. Other binaries start and run without Npcap.
+  capture_file_format: pcapng written with pcap-file 2.x inside encrypted segments; exports are plain pcapng plus a key log file readable by Wireshark.
+  packet_parsing: etherparse for link, network, and transport headers; svka's own bounded parsers for DNS, DHCP, ARP, NDP, TLS handshakes, QUIC Initial, HTTP/1.1, and HTTP/2 frames.
+  decryption_engine: svka's own Rust implementation in svka-decrypt using RustCrypto primitives (hkdf, sha2, hmac, aes-gcm, chacha20poly1305, aes for QUIC header protection); scope TLS 1.3 all suites, TLS 1.2 AEAD suites with ECDHE, QUIC version 1; HPACK decoding through a maintained Rust crate selected at M4; QPACK static and dynamic tables implemented in svka-parse
+  oracle: Wireshark tshark decrypts the same laboratory captures with the same key logs; G-DECRYPT-DIFF requires identical decrypted bytes per flow.
+  optional_deep_view: When the owner has installed Wireshark, svka contents --engine tshark uses rtshark to show full protocol trees, run as a low-privilege child process. It is never required and never bundled.
+justification:
+  - Keeping wpcap.dll in one helper keeps Npcap optional and keeps the C capture library out of the analysis process.
+  - A Rust decryptor keeps decryption memory-safe and inside the sandboxed parser path; the TLS 1.3 and QUIC key schedules are small, published algorithms.
+  - Wireshark as a test oracle gives a strong correctness check without shipping GPL code.
+alternatives:
+  - {option: Link pcap crate into collectord, rejected_because: binary would fail to start without wpcap.dll}
+  - {option: MSVC delay-load of wpcap.dll, rejected_because: crash risk on first call without Npcap and still mixes C capture code into a privileged process}
+  - {option: tshark as the primary decryptor, rejected_because: requires Wireshark installation, large C dissector attack surface on hostile traffic, GPL program dependency for core function}
+  - {option: Copy code from Wireshark or other GPL projects, rejected_because: incompatible with ADR-0016 licensing}
+  - {option: pnet, rejected_because: on Windows it also requires the Npcap or WinPcap Packet library and adds no needed capability}
+security: svka-capture.exe runs with the collector account; decryptor and content parsers run in the sandboxed parser process; all new parsers get fuzz targets.
+licensing: pcap, pcap-file, etherparse, RustCrypto crates are MIT or Apache-2.0 or both; Wireshark is used only as an external program by the user or in the laboratory.
+reconsider_when: A maintained, audited Rust key-log decryption library appears, or decryption correctness cannot reach zero diffs against tshark.
+sources:
+  - https://docs.rs/crate/pcap/latest
+  - https://docs.rs/crate/pcap-file/latest
+  - https://github.com/JulianSchmid/etherparse
+  - https://github.com/f1cti0nal/PacketPilot/pull/154
+  - https://github.com/gojue/ecapture_decryptor
+  - https://docs.rs/crate/rtshark/latest
+  - https://npcap.com/oem/
+  - https://www.ietf.org/archive/id/draft-ietf-tls-keylogfile-02.html

@@ -1,0 +1,16 @@
+flowchart LR
+  user["Endpoint user"]
+  engine["svka engine on endpoint"]
+  kernel["Windows: IP Helper, ETW, firewall APIs; later Linux: netlink, eBPF"]
+  files["OS config: DNS, NRPT, certificate stores, proxies"]
+  net["Local network: AP, gateway, DHCP, peers"]
+  upstream["Upstream: ISP, transit AS, resolvers, VPN provider, services"]
+  feeds["Optional signed datasets: ASN, DoH endpoints"]
+  user -->|"policies, commands"| engine
+  engine -->|"findings, explanations, counterexamples"| user
+  kernel -->|"telemetry"| engine
+  files -->|"configuration"| engine
+  net -.->|"observed via packets and tables"| kernel
+  upstream -.->|"partially observable"| kernel
+  feeds -.->|"opt-in, signed"| engine
+  engine -.->|"opt-in authorized active validation only"| upstream

@@ -1,0 +1,11 @@
+stateDiagram-v2
+  [*] --> active: assertion inserted with evidence
+  active --> active: same key and content, extend last_seen
+  active --> superseded: same key, new content
+  active --> expired: validity ends without refresh
+  active --> invalidated: input retracted or assumption withdrawn
+  active --> resolved: condition no longer holds for resolution window
+  superseded --> [*]
+  expired --> [*]
+  invalidated --> [*]
+  resolved --> [*]

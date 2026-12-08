@@ -1,0 +1,68 @@
+id: performance
+version: 0.1.0
+status_of_numbers: All values are budgets and design targets. None are measurements. Each becomes a benchmark gate in factory#verification once its benchmark exists; until then a budget is unverified.
+reference_hardware:
+  - {id: HW-LOW, description: 2 cores x86_64 or arm64, 4 GiB RAM, SSD}
+  - {id: HW-LAPTOP, description: 4 to 8 cores, 16 GiB RAM, battery powered}
+  - {id: HW-DESKTOP, description: 8 or more cores, 32 GiB RAM}
+reference_workloads:
+  - {id: WL-IDLE, description: 50 long-lived connections, 5 new connections per minute, 1 DNS query per 10 s}
+  - {id: WL-BROWSE, description: 300 concurrent connections, 30 new connections per second peaks, 20 DNS queries per second peaks}
+  - {id: WL-STRESS, description: 2000 new connections per second for 60 s, 500 DNS queries per second, 1 Gbit/s bulk transfer}
+budgets:
+  cpu:
+    - {workload: WL-IDLE, hardware: HW-LAPTOP, target: average under 0.5 percent of one core across all engine processes}
+    - {workload: WL-BROWSE, hardware: HW-LAPTOP, target: average under 3 percent of one core}
+    - {workload: WL-STRESS, hardware: HW-LAPTOP, target: under 50 percent of one core with load shedding allowed and all drops counted}
+  memory:
+    - {process: svka-collectord, target: RSS under 32 MiB}
+    - {process: svkad, workload: WL-BROWSE, target: RSS under 128 MiB}
+    - {process: svkad, hard_limit: configurable default 512 MiB, behavior: shed load then evict caches then degrade analyzers in configured order}
+  latency:
+    - {metric: event to state commit, target: p99 under 100 ms at WL-BROWSE}
+    - {metric: event to finding for single-event detections, target: p99 under 500 ms}
+    - {metric: policy evaluation per epoch, target: p99 under 20 ms with 200 rules}
+    - {metric: formal check after config change, target: p95 under 2 s for configurations under 500 rules, measured by B-VERIFY-01}
+  startup:
+    - {metric: process start to first complete snapshot, target: under 2 s on HW-LAPTOP}
+  binary_size:
+    - {artifact: svka with all default features, target: under 25 MiB stripped}
+  disk:
+    - {feature: content capture, target: bounded by size_cap default 4 GiB}
+    - {feature: content capture write path, target: sustain 1 Gbit/s on HW-LAPTOP with encryption, measured by B-CAPTURE-01}
+    - {feature: journal, target: under 100 MiB at default retention for WL-BROWSE}
+  battery:
+    - {target: no periodic wakeups more frequent than the epoch tick when idle; tick coalescing when no events}
+collectors:
+  etw_session_buffers: 64 buffers of 64 KiB per real-time session default
+  neighbor_poll_interval_ms: 2000
+  ebpf_ring_buffer_bytes: 4 MiB default
+  afpacket_ring: TPACKET_V3 block ring, 4 MiB default
+  netlink_rcvbuf: 4 MiB default
+queues:
+  ipc_to_normalize: 8192 batches
+  normalize_to_state: 16384 events
+  state_to_analyzers: epoch handoff, no queue; slow analyzers skip epochs and record skipped counts
+assertion_store:
+  max_assertions: 1000000
+  max_evidence_per_assertion: 32
+load_shedding:
+  levels:
+  - {level: 0, action: none}
+  - {level: 1, action: drop ClientHello parsing for flows to destinations already characterized within 10 min}
+  - {level: 2, action: sample DNS parsing by seeded flow hash at configured rate}
+  - {level: 3, action: suspend statistical analyzers}
+  - {level: 4, action: snapshot-only mode with periodic sock_diag dumps}
+  rule: Every level change is a health event and creates a visibility limitation.
+benchmarks:
+  - {id: B-CAPTURE-01, measures: encrypted segment write throughput and CPU}
+  - {id: B-PIPE-01, measures: event throughput normalize to state, harness: criterion on recorded streams}
+  - {id: B-PARSE-01, measures: per-parser throughput and allocation counts}
+  - {id: B-GRAPH-01, measures: incremental derivation cost per epoch}
+  - {id: B-VERIFY-01, measures: atom computation and property checks over generated rule sets of 50, 500, 5000 rules}
+  - {id: B-E2E-01, measures: CPU and RSS of svkad and collectord under WL-IDLE, WL-BROWSE, WL-STRESS in lab}
+complexity:
+  state_update: O(1) amortized per event with hash maps
+  graph_derivation: O(changed assertions times rule fan-out)
+  attack_path_query: bounded by depth and result limits
+  verification: see formal-verification#complexity_notes

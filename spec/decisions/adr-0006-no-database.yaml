@@ -1,0 +1,16 @@
+id: ADR-0006
+title: No database; optional hash-chained JSON Lines journal and snapshot files
+status: accepted
+date: 2026-12-08
+context: Persistence is needed only for baselines, history, and incident review.
+decision: In-memory by default. When enabled, findings and baseline snapshots are appended to rotated JSON Lines files with a per-record BLAKE3 chain and schema version. Baselines are compact JSON snapshot files.
+justification: [No service dependency, human-inspectable, schema-validated, simple retention by file rotation]
+alternatives:
+  - {option: SQLite, rejected_because: no query requirement justifies it in M1 to M8; reconsider for historical query features}
+  - {option: Embedded key-value store, rejected_because: same}
+security: File permissions 0600; chain detects partial tampering only.
+performance: Append-only writes; bounded by retention.
+maintenance: Schema evolution via versioned records and readers that accept the current and previous major versions.
+licensing: blake3 is CC0/Apache-2.0.
+tradeoffs: Historical queries require scanning.
+reconsider_when: Historical query latency over retained data exceeds 1 s on HW-LAPTOP.

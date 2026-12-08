@@ -1,0 +1,18 @@
+id: ADR-0009
+title: Wasmtime component model for plugins
+status: accepted
+date: 2026-12-08
+recheck: Confirm Wasmtime component model and WIT tooling stability at M9 start.
+context: Users need custom analyzers, parsers, and sinks without access to privileged resources.
+decision: Plugins are Wasm components implementing WIT interfaces, hosted by Wasmtime in svkad with fuel, memory, and capability limits.
+justification: [Strong isolation, language-agnostic, deterministic execution with fuel]
+alternatives:
+  - {option: Native dynamic libraries, rejected_because: no isolation}
+  - {option: Subprocess plugins over IPC, rejected_because: weaker resource accounting and larger attack surface; reconsider for plugins needing heavy native libraries}
+  - {option: Embedded scripting such as Lua or Rhai, rejected_because: weaker isolation guarantees and per-language effort}
+security: See security#plugins.
+performance: Copy cost at host boundary; bounded by view subsets.
+maintenance: WIT interfaces versioned with semantic versioning.
+licensing: Wasmtime is Apache-2.0 with LLVM exception.
+tradeoffs: Binary size increase; feature-gated.
+reconsider_when: Plugin authors require capabilities that cannot be expressed as host functions safely.

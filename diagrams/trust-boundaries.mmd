@@ -1,0 +1,28 @@
+flowchart TB
+  subgraph TB0["Network: untrusted input"]
+    pk["Packets from link and upstream"]
+  end
+  subgraph TB1["Windows kernel and OS services: trusted per assumption A-01"]
+    kn["TCP/IP stack, ETW, DNS Client, Firewall"]
+  end
+  subgraph TB2["Collector service"]
+    col["svka-collectord"]
+  end
+  subgraph TB3["Unprivileged analysis service"]
+    d["svkad"]
+    subgraph TB4["Wasm sandbox"]
+      pl["Plugins"]
+    end
+  end
+  subgraph TB5["Local users in svka-users"]
+    c["svka CLI and API clients"]
+  end
+  subgraph TB6["ProgramData svka"]
+    pol["Policies and config"]
+    jr["Journal and baselines"]
+  end
+  pk --> kn --> col -->|"named pipe, SID check, frame limits"| d
+  d -->|"host functions, fuel, memory limits"| pl
+  c -->|"named pipe, group check"| d
+  pol -->|"validated, total language"| d
+  d -->|"restricted ACL, hash-chained"| jr

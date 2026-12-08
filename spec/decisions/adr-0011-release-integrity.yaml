@@ -1,0 +1,15 @@
+id: ADR-0011
+title: Reproducible, signed releases with SBOM and provenance
+status: accepted
+date: 2026-12-08
+recheck: Choose between Sigstore keyless signing and minisign after evaluating offline verification needs.
+context: A privileged security tool is a supply-chain target.
+decision: Pinned toolchain, locked dependencies, reproducible build settings, two independent builders with hash comparison, CycloneDX SBOM, signed artifacts, build provenance attestation.
+alternatives:
+  - {option: Unsigned GitHub releases, rejected_because: no integrity guarantee}
+security: Mitigates T-10 and T-11.
+performance: None at runtime.
+maintenance: Release pipeline complexity.
+licensing: Tooling licenses to be recorded on selection.
+tradeoffs: Slower releases.
+reconsider_when: Distribution channels provide equivalent guarantees, such as distribution package signing.

@@ -1,0 +1,20 @@
+flowchart LR
+  subgraph col["svka-collectord service"]
+    acct["NT SERVICE account, Performance Log Users"]
+    elev["elevated only when full_visibility is enabled"]
+    deny["no process creation, no outbound network"]
+  end
+  subgraph an["svkad service"]
+    nopriv["NT SERVICE account, no privileges"]
+    wr["write-restricted token, program data only"]
+    ac["parser AppContainer evaluated at M3"]
+  end
+  subgraph active["svka-active, optional"]
+    net["outbound to authorized targets only"]
+  end
+  subgraph client["svka CLI as invoking user"]
+    cli["member of svka-users or Administrators"]
+  end
+  col -->|"named pipe, DACL to svkad SID"| an
+  an -->|"spawn with scoped target list"| active
+  client -->|"API named pipe"| an

@@ -1,0 +1,13 @@
+id: ADR-0019
+title: Windows API bindings
+status: accepted
+date: 2026-12-08
+recheck: Review ferrisetw maintenance activity and kernel provider support before M2; its documentation describes it as work in progress.
+decisions:
+  - {area: Win32 and COM APIs, choice: windows crate published by Microsoft, alternatives: [windows-sys for raw bindings, winapi which is unmaintained], reason: official generated bindings including COM}
+  - {area: ETW consumption, choice: ferrisetw, alternatives: [direct OpenTrace and ProcessTrace through the windows crate], reason: safe abstractions and a DNS-Client example; fallback is a direct implementation in svka-collect-windows if the crate cannot meet requirements}
+  - {area: Npcap access, choice: pcap crate inside the separate svka-capture.exe helper per ADR-0021, alternatives: [dynamic loading of wpcap.dll in collectord], reason: keeps Npcap optional and isolated}
+security: All unsafe Win32 calls are confined to svka-collect-windows, listed in repository#unsafe_allowlist.
+licensing: windows crate is MIT OR Apache-2.0; ferrisetw is MIT OR Apache-2.0.
+sources:
+  - https://docs.rs/crate/ferrisetw/latest

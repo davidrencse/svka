@@ -1,0 +1,11 @@
+flowchart LR
+  src["Policy source files"] --> lex["Lexer"] --> parse["Recursive descent parser"] --> cst["CST with spans"]
+  cst --> res["Resolve names and imports"] --> tc["Type check"] --> lower["Lower to PolicyIr"]
+  lower --> anl["BDD conflict, shadow, satisfiability analysis"]
+  anl --> comp["CompiledPolicy content-addressed"]
+  comp --> cfg["ConfigurationSection to analyzers"]
+  comp --> rules["RuleSection to evaluator"]
+  rules --> obs["Observed-mode evaluation over assertions"]
+  rules --> mod["Modeled-mode properties to C-VERIFY"]
+  tc -->|"diagnostics P0xxx"| diag["Diagnostics"]
+  anl -->|"warnings and errors"| diag

@@ -1,0 +1,109 @@
+id: security
+version: 0.1.0
+assets:
+  - {id: AS-TELEMETRY, description: Collected metadata revealing user behavior, destinations, and names}
+  - {id: AS-FINDINGS, description: Findings and evidence that guide user decisions}
+  - {id: AS-PRIV, description: Privileged collector capabilities on the endpoint}
+  - {id: AS-CONFIG, description: Policies, trust declarations, baselines}
+  - {id: AS-RELEASE, description: Release artifacts and signing keys}
+adversaries:
+  - {id: ADV-NET, description: On-path or on-link network attacker sending arbitrary packets}
+  - {id: ADV-LOCAL, description: Unprivileged local process on the endpoint}
+  - {id: ADV-PLUGIN, description: Malicious or buggy plugin author}
+  - {id: ADV-SUPPLY, description: Compromised dependency or build infrastructure}
+  - {id: ADV-FEED, description: Malicious or stale intelligence data}
+  - {id: ADV-KERNEL, description: Kernel-level attacker; out of scope per scope#A-01 and listed as a fundamental limitation}
+threats:
+  - {id: T-01, adversary: ADV-NET, threat: Malformed packets exploit parsers, mitigation: [Parsing only in unprivileged svkad, memory-safe parsers with allocation limits, fuzzing gates per parser, no unsafe in svka-parse], residual: Logic bugs causing wrong metadata}
+  - {id: T-02, adversary: ADV-NET, threat: Packet floods exhaust CPU or memory, mitigation: [In-kernel classic BPF filters, snaplen caps, bounded channels, load shedding with counted drops], residual: Loss of visibility during floods, reported as visibility limitation}
+  - {id: T-03, adversary: ADV-NET, threat: Crafted traffic induces false findings to cause alert fatigue or user-driven misconfiguration, mitigation: [Separate confidence and severity, suspected cap for spoofable indicators, rate limits per finding key], residual: Noise remains possible}
+  - {id: T-04, adversary: ADV-LOCAL, threat: Event injection into IPC or API, mitigation: [Unix sockets with 0600 or group-restricted permissions, SO_PEERCRED checks, versioned handshake, frame size limits], residual: Processes running as the svkad user are trusted}
+  - {id: T-05, adversary: ADV-LOCAL, threat: Telemetry disclosure via API, mitigation: [API restricted to svka group, per-command scopes, no remote listener], residual: Any member of the svka group can read all telemetry}
+  - {id: T-06, adversary: ADV-LOCAL, threat: Evidence or journal manipulation, mitigation: [Journal owned by svkad user with 0600, hash chain], residual: Root or svkad-user compromise can rewrite entirely}
+  - {id: T-07, adversary: ADV-LOCAL, threat: Privilege escalation via collectord, mitigation: [Minimal capability set, no parsing of attacker-controlled variable formats in collectord beyond netlink TLVs, seccomp allowlist, no exec, no file writes except runtime socket], residual: Kernel netlink parsing bugs in collectord}
+  - {id: T-08, adversary: ADV-LOCAL, threat: Malicious policy file causes resource exhaustion, mitigation: [Total language, size limits, import depth limit 8, BDD node bounds], residual: None material}
+  - {id: T-09, adversary: ADV-PLUGIN, threat: Plugin exfiltrates telemetry or escalates, mitigation: [Wasm sandbox, no WASI network or filesystem, capability-scoped host functions, fuel and memory limits, output class cap at suspected], residual: Plugin can produce misleading suspected findings within its scope}
+  - {id: T-10, adversary: ADV-SUPPLY, threat: Compromised crate, mitigation: [cargo-deny advisories and licenses and bans and sources, cargo-vet audits for new dependencies, lockfile pinning, minimal dependency policy, SBOM], residual: Unknown vulnerabilities in audited code}
+  - {id: T-11, adversary: ADV-SUPPLY, threat: Tampered release, mitigation: [Reproducible builds verified by a second builder, signed artifacts, provenance attestation], residual: Signing key compromise}
+  - {id: T-12, adversary: ADV-FEED, threat: Poisoned ASN or DoH endpoint data, mitigation: [Signed datasets with versions, inferred class for any feed-derived assertion, feed provenance in findings], residual: Wrong inferences from a correctly signed but wrong dataset}
+  - {id: T-13, adversary: ADV-LOCAL, threat: Race conditions in attribution produce wrong process identity, mitigation: [Kernel-context attribution with start_time identity, never pid alone, explicit unknown], residual: Attribution unknown for some short-lived sockets in degraded mode}
+  - {id: T-15, adversary: ADV-LOCAL, threat: Theft of the capture store, which holds decrypted-capable traffic and session keys, mitigation: [Per-segment authenticated encryption, DPAPI-wrapped key bound to the svkad account, size and age caps, svka capture purge], residual: Code running as svkad or as Administrator can read it}
+  - {id: T-16, adversary: ADV-LOCAL, threat: Another process reads the plaintext key log file before ingestion, mitigation: [Restrictive ACL, ingestion every tick, truncation, feature off by default], residual: Processes running as the owner can read keys written by the owner's own applications}
+  - {id: T-17, adversary: ADV-NET, threat: Malicious server responses exploit parsers of decrypted HTTP, mitigation: [Sandboxed parser process, bounded parsers, fuzzing], residual: Logic errors}
+  - {id: T-14, adversary: ADV-NET, threat: Active validation is fingerprinted and treated differently by an interceptor, mitigation: [Use same egress and SNI as the affected flow, document limitation], residual: Cannot be eliminated}
+privileges:
+  windows:
+    status: verify_before_reliance for each right at M1 and M2
+    svka-collectord:
+      account: virtual service account NT SERVICE\svka-collectord
+      group_memberships: [Performance Log Users, for real-time ETW sessions]
+      elevation_needed_for: [WFP filter enumeration, image paths of processes owned by other users or elevated processes, Npcap capture when Npcap is restricted to administrators]
+      elevation_policy: The service runs elevated only when the owner enables full_visibility in configuration; otherwise these items become visibility limitations.
+      denied: [process creation, file writes outside the svka program data directory, outbound network connections]
+    svkad:
+      account: virtual service account NT SERVICE\svkad
+      privileges: none; token restricted to write only its program data directory
+      parser_isolation: AppContainer child process for C-PARSE evaluated at M3
+    svka-cli:
+      account: invoking user; DM-ONESHOT in an elevated terminal gives full visibility
+  linux:
+    svka-collectord:
+      capabilities:
+        - {cap: CAP_BPF, why: load eBPF programs and maps, status: verify_before_reliance for exact per-program-type requirements on minimum kernel}
+        - {cap: CAP_PERFMON, why: attach tracing programs}
+        - {cap: CAP_NET_ADMIN, why: attach cgroup socket programs, read nftables and conntrack and xfrm}
+        - {cap: CAP_NET_RAW, why: AF_PACKET capture}
+        - {cap: CAP_SYS_PTRACE, why: read /proc/<pid>/fd links of other users' processes for snapshot attribution; restricted to read access by ptrace access mode checks}
+      optional_capabilities:
+        - {cap: CAP_SYS_ADMIN, why: setns into other network namespaces, disabled by default, enabled per policy}
+      denied: [file writes outside runtime directory, exec, outbound network sockets]
+      seccomp: allowlist generated from lab traces and reviewed
+    svkad:
+      capabilities: []
+      user: dedicated system user svka
+      seccomp: allowlist excluding socket families other than AF_UNIX
+    svka-active:
+      capabilities: []
+      network: outbound only to policy-authorized targets, enforced in-process and optionally by a per-uid nftables rule installed only when the user authorizes
+ipc:
+  transport_windows: named pipes svka-collector and svka-api with DACLs; collector pipe allows only the svkad service SID; API pipe allows Administrators and the local group svka-users
+  transport_linux: Unix domain stream socket in /run/svka with mode 0660 owned by root:svka for collectord and svka:svka for the API, at M11
+  framing: u32 big-endian length then payload; max 1 MiB
+  encoding: postcard-encoded serde types from svka-ipc with a Hello carrying protocol version and build id; mismatched build ids are rejected so both sides always share exact types
+  authentication: client process and token SID check on Windows; SO_PEERCRED uid check on Linux
+plugins:
+  runtime: Wasmtime with the component model and WIT-defined interfaces
+  interfaces: [analyzer, parser, output-sink]
+  host_capabilities: [read EpochView subsets declared in manifest, write AssertionBatch, read ConfigurationSection subset]
+  forbidden: [WASI filesystem, WASI sockets, clocks other than epoch time, environment variables]
+  limits: {fuel_per_epoch: configurable, memory_bytes: 64 MiB default, instances: 1 per plugin, timeout_ms: 200 per epoch}
+  output_cap: Plugin assertions are capped at inferred or suspected and tagged with plugin id and content hash.
+  signing: Plugins load only from the configured directory and only if their hash is listed in the user's plugin allowlist.
+supply_chain:
+  dependency_policy: [Every new direct dependency requires an ADR or a dependency approval record in spec/decisions, cargo-deny configuration bans unvetted sources and copyleft licenses incompatible with the chosen license, cargo-vet with imported audits]
+  sbom: CycloneDX generated per release
+  signing: Sigstore keyless signing or minisign, decided in ADR-0011
+  reproducibility: Release builds use a pinned toolchain, --locked, SOURCE_DATE_EPOCH, path remapping, and are rebuilt in a second environment with hash comparison
+privacy:
+  collection_minimization: [Metadata only when content capture is disabled, snaplen caps for detection collectors, DNS names kept in bounded memory windows]
+  content_capture:
+    decision_ref: ADR-0020
+    default: disabled in shipped configuration; enabled by the owner
+    store: rolling segments in ProgramData svka capture, each encrypted with XChaCha20-Poly1305 under a data key wrapped by DPAPI for the svkad service account
+    limits: {size_cap_default: 4 GiB, age_cap_default: 24 h, oldest segments deleted first}
+    access: decrypted views only through svkad API commands by Administrators or svka-users; every view and export is logged in the journal without contents
+    key_log_ingest: svka creates a key log directory whose ACL allows only the owner and svkad, sets SSLKEYLOGFILE for the owner's user session when enabled, ingests new keys every tick into the encrypted store, and truncates the plaintext file; disabling the feature removes the variable and deletes the file
+    parsing: decrypted application data is parsed only in the sandboxed parser process
+  retention: In memory only by default; journal opt-in with retention days default 14 and per-category toggles
+  persisted_name_handling: Domain names in baselines and the journal are always stored as HMAC-SHA256 under a per-install secret; no cleartext option exists (UD-004). Comparison works by hashing live names with the same secret.
+  deletion: svka data purge removes journal, baselines, and the per-install secret
+  egress: The engine opens no outbound connections unless active validation or dataset update is enabled; NFR-06 lab test verifies this
+  never_retained_outside_capture_store: [credentials, session tokens, cookies, HTTP bodies, TLS key material, packet payloads]
+limitations:
+  - Applications that do not export session keys, including most Windows applications using SChannel, cannot be decrypted; their contents remain unknown.
+  - Kernel compromise defeats all telemetry.
+  - Root on the endpoint can rewrite the journal and baselines.
+  - Passive upstream observation cannot be detected from the endpoint.
+  - Interception targeted at applications other than those validated is not detected by D-TLS-02.
+  - Encrypted application DNS content is not observable.
+diagrams: [diagrams/trust-boundaries.mmd, diagrams/privilege-separation.mmd, diagrams/plugin-architecture.mmd]

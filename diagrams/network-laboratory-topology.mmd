@@ -1,0 +1,34 @@
+flowchart LR
+  subgraph ub["ubuntu-latest runner: tier network_attack"]
+    lanbr{{"bridge lan"}}
+    ep["ns endpoint: recording point"]
+    att["ns attacker"]
+    gw["ns lan_gw: NAT, dnsmasq DHCP and DNS"]
+    gw2["ns lan_gw2: failover"]
+    wanbr{{"bridge wan"}}
+    dns["ns dns_upstream: unbound"]
+    wa["ns web_a: nginx lab CA"]
+    wb["ns web_b: nginx lab CA"]
+    vpn["ns vpn_server: WireGuard, NAT"]
+    vwbr{{"bridge vpn_wan"}}
+    vdns["ns vpn_resolver"]
+    rec["pcapng and ground truth JSONL"]
+  end
+  subgraph win["windows-latest runner"]
+    live["tier live_windows: svka plus runner config changes"]
+    rep["tier replay: recordings into collector boundary"]
+  end
+  pc["Owner PC: read-only observation only"]
+  ep --- lanbr
+  att --- lanbr
+  gw --- lanbr
+  gw2 --- lanbr
+  gw --- wanbr
+  dns --- wanbr
+  wa --- wanbr
+  wb --- wanbr
+  vpn --- wanbr
+  vpn --- vwbr
+  vdns --- vwbr
+  ep -.-> rec
+  rec -.-> rep

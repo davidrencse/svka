@@ -1,0 +1,16 @@
+id: ADR-0005
+title: Assertion store as single write target with the trust graph as a derived projection
+status: accepted
+date: 2026-12-08
+context: The proposed linear architecture creates a cycle where analyzers read and write the graph, and allows unsupported edges to be inserted directly.
+decision: Analyzers write only assertions. The graph is derived per epoch by versioned pure rules. Graph storage uses petgraph StableGraph with an index from entity_id to node index.
+justification: [Every edge is traceable to assertions and rules, promotion rules are enforced in one place, epoch semantics remove ordering races, incremental derivation is localized]
+alternatives:
+  - {option: Graph as primary mutable store, rejected_because: provenance and class enforcement would be distributed across analyzers}
+  - {option: Datalog engine for derivation, rejected_because: adds a large dependency; reconsider if rule count exceeds what hand-written incremental rules can maintain}
+security: Central enforcement point for evidence class invariants.
+performance: One epoch of latency between an analyzer's assertion and its graph visibility.
+maintenance: Derivation rules need tests per rule and property tests for monotonicity.
+licensing: petgraph is MIT/Apache-2.0.
+tradeoffs: Memory duplication between assertions and graph edges.
+reconsider_when: Derivation rules exceed 100 or require recursive rules, at which point an embedded Datalog engine is evaluated.

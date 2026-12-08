@@ -1,0 +1,19 @@
+flowchart TB
+  subgraph host["Windows 11 endpoint"]
+    scm["Service Control Manager"]
+    scm --> c["svka-collectord service"]
+    scm --> d["svkad service"]
+    p1["named pipe svka-collector"]
+    p2["named pipe svka-api"]
+    cfg["ProgramData svka: config, policies, plugin allowlist"]
+    data["ProgramData svka data: optional journal and baselines"]
+    cli["svka CLI"]
+    npcap["Npcap, optional, user-installed"]
+    c --> p1 --> d
+    d --> p2 --> cli
+    cfg --> d
+    d --> data
+    npcap -.-> c
+  end
+  oneshot["DM-ONESHOT: svka inspect in elevated terminal, all in one process"]
+  replay["DM-REPLAY: svka replay fixture, no privileges, any platform"]

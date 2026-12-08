@@ -1,0 +1,19 @@
+sequenceDiagram
+  participant S as State
+  participant A as MITM analyzer
+  participant St as Assertion store
+  participant P as Policy
+  participant F as Findings
+  participant U as CLI user
+  S->>A: snapshot N, delta with neighbor change for gateway IP
+  A->>A: evaluate indicators I1 to I4 and benign check B1
+  A->>St: assertion suspected, confidence medium, evidence ids
+  St->>St: promotion rule check, dedup by key
+  St->>P: assertions visible at N+1
+  P->>P: require gateway in trusted_gateways
+  P->>F: confirmed_violation with witness
+  St->>F: suspected D-ARP-01 candidate
+  F->>F: build findings, attach visibility limitations
+  F->>U: findings stream
+  U->>F: explain finding id
+  F-->>U: provenance chain to observations and assumptions

@@ -1,0 +1,9 @@
+id: ADR-0014
+title: Defer the desktop dashboard
+status: accepted
+date: 2026-12-08
+decision: No graphical interface before M9. CLI and local API are the complete interface surface.
+justification: [A WebView application adds attack surface and dependencies to a security tool, all requirements are satisfiable with CLI and JSON]
+alternatives:
+  - {option: Tauri dashboard in M2, rejected_because: no requirement depends on it}
+reconsider_when: User research shows the CLI blocks adoption by the target users.

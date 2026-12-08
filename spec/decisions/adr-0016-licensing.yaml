@@ -1,0 +1,27 @@
+id: ADR-0016
+title: Licensing of userspace and eBPF code
+status: accepted
+date: 2026-12-08
+context: svka's eBPF programs run inside the Linux kernel. The kernel applies module license rules when loading them, and any program that calls a helper marked GPL-only must declare a GPL-compatible license. The planned attach points (tracepoints, kprobes, fentry) need helpers such as bpf_probe_read_kernel, which are GPL-only.
+decision:
+  userspace: MIT OR Apache-2.0 for every crate except svka-ebpf.
+  ebpf: GPL-2.0-only OR MIT for svka-ebpf, with the ELF license section set to the string Dual MIT/GPL.
+justification:
+  - Kernel BPF licensing documentation states that programs calling GPL-only helpers or kfuncs need a GPL-compatible license, and that a userspace loader and GPL-licensed BPF programs in one package can coexist as separate executables.
+  - The Aya template uses the same split, with userspace under MIT or Apache-2.0 and eBPF code under GPL-2.0 or MIT.
+  - MIT OR Apache-2.0 is the Rust ecosystem convention, so dependency license compatibility is simple. The Apache-2.0 option adds an explicit patent grant.
+alternatives:
+  - {option: Apache-2.0 only, rejected_because: incompatible with GPL-2.0-only code if any is ever vendored; no benefit over the dual license}
+  - {option: GPL for the whole project, rejected_because: not required by the kernel for userspace and narrows reuse}
+  - {option: Proprietary eBPF programs, rejected_because: would forbid the GPL-only helpers the collectors need}
+security: None.
+performance: None.
+maintenance: cargo-deny allows MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Unicode-3.0, Zlib, CC0-1.0, MIT-0 (first needed by borrow-or-share through jsonschema), and GPL-2.0 for the eBPF crate only.
+licensing: SPDX expressions are set in each Cargo.toml.
+tradeoffs: Contributors to svka-ebpf accept dual GPL-2.0 or MIT terms.
+reconsider_when: The kernel changes its BPF license enforcement, or the project adds code under another license.
+recheck: Confirm before M2 that the kernel's GPL-compatible license list on the minimum supported kernel contains the string Dual MIT/GPL. This was not checked against kernel source in this research pass.
+sources:
+  - https://docs.kernel.org/bpf/bpf_licensing.html
+  - https://ebpf.io/blog/ebpf-licensing-guide/
+  - https://github.com/aya-rs/aya-template

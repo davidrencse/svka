@@ -1,0 +1,79 @@
+id: formal-verification
+version: 0.1.0
+decision_ref: ADR-0008
+scope_statement: Verification decides properties of the endpoint's static forwarding and filtering configuration for locally generated, received, and forwarded packets, within the semantics listed under supported. It does not verify application behavior, VPN client logic, remote networks, or runtime state not captured in the snapshot.
+header_space:
+  fields:
+    - {name: family, bits: 1}
+    - {name: src_addr, bits: 128, note: IPv4 encoded in the low 32 bits with family 0}
+    - {name: dst_addr, bits: 128}
+    - {name: l4proto, bits: 8}
+    - {name: src_port, bits: 16}
+    - {name: dst_port, bits: 16}
+    - {name: fwmark, bits: 32}
+    - {name: uid, bits: 32}
+    - {name: iif, bits: 8, note: index into the snapshot interface table; 0 denotes locally generated}
+    - {name: dscp, bits: 6}
+    - {name: ct_state, bits: 4, note: abstract new, established, related, invalid}
+  variable_order: Interleave src and dst address bits from most significant; then ports; then remaining fields. Order is fixed per model version for determinism.
+windows_model:
+  milestone: M7
+  header_space_additions:
+    - {name: app_id, bits: 16, note: index into the snapshot table of program paths and service names referenced by firewall rules; makes application selectors decidable in modeled mode on Windows}
+    - {name: profile, bits: 2, note: domain, private, or public firewall profile of the egress interface}
+  stages_output_path: [route lookup by longest prefix then lowest route metric plus interface metric, egress interface, Windows Defender Firewall outbound evaluation for the interface profile]
+  stages_input_path: [Windows Defender Firewall inbound evaluation, local delivery]
+  supported:
+    routes: [IPv4 and IPv6 unicast routes, on-link routes, persistent and active routes, route metric plus interface metric ordering]
+    firewall: [per-profile enabled state and default inbound and outbound actions, rules with direction, action allow or block, program, service, protocol, local and remote ports, local and remote addresses including LocalSubnet and DefaultGateway keywords resolved from the snapshot, interface types, enabled flag, block-overrides-allow precedence]
+  unsupported_produces_coverage_gap: [third-party WFP filters and callouts including VPN kill switches, IPsec connection security rules, edge traversal, authenticated bypass, dynamic keywords not resolvable from the snapshot, source address selection details]
+  validation_of_model: Differential testing in the laboratory against Find-NetRoute results and observed connection outcomes for generated tuples.
+linux_model:
+  milestone: M11
+model:
+  stages_output_path: [ip rule evaluation, route table lookup, nftables route chain at output, nftables filter output, nftables postrouting, egress interface, xfrm policy match]
+  stages_input_path: [nftables prerouting, ip rule evaluation, local delivery or forward decision, nftables input or forward]
+  supported:
+    ip_rules: [priority order, from, to, iif, oif, fwmark with mask, uidrange, ipproto, sport, dport, tos, table, goto, suppress_prefixlength, not, actions lookup, blackhole, unreachable, prohibit]
+    routes: [unicast, local, broadcast, blackhole, unreachable, prohibit, throw, longest prefix match, metric tie-break, multipath recorded as nondeterministic choice among nexthops]
+    nftables: [families ip, ip6, inet, base chains filter and route types, priorities ordering, verdicts accept drop reject jump goto return, matches on ip and ip6 saddr daddr, meta l4proto nfproto mark skuid iif oif iifname oifname, th and tcp and udp sport dport, ct state, anonymous and named constant sets and intervals, meta mark set constant, counter as no-op]
+    xfrm: [policy selectors with direction out, priority, action allow and block, template presence treated as encapsulation to tunnel peer]
+    sysctl: [ip_forward, accept_redirects, rp_filter as abstract check, disable_ipv6]
+  unsupported_produces_coverage_gap:
+    - nftables maps, verdict maps with dynamic elements, meters, limits, quotas, numgen, hash, queue, raw payload expressions, socket and fib expressions, osf, synproxy, flowtables
+    - iptables-legacy rules when not mirrored in nftables
+    - tc and XDP eBPF programs, cgroup socket eBPF programs, LSM network hooks
+    - policy routing on L3 master devices beyond table selection
+    - userspace proxies and VPN client routing logic
+  coverage_rule: Each unsupported construct is compiled to an opaque predicate over the header space that reaches it. Any property whose result depends on headers reaching an opaque predicate returns unknown for those headers, with the construct and header class listed.
+algorithm:
+  encoding: Each rule match compiles to a BDD over header-space variables.
+  partition: Compute atomic predicates per Yang and Lam over all match predicates in the model; each atom is a BDD with an integer id.
+  forwarding_function: For each atom, the ordered stage traversal yields an outcome tuple (verdict, egress interface, next hop, encapsulation, mark changes). mark set statements split atoms and re-enter routing where the kernel re-routes on mark change at output.
+  property_check: Properties compile to atom sets; holds iff the violating atom set is empty; the check is exact for supported semantics.
+  counterexample: For a violating atom, choose the lexicographically minimal satisfying assignment under the fixed variable order, render as a concrete packet, and attach the stage-by-stage trace.
+  incremental: On configuration deltas, recompute predicates for changed rules and refine or merge only affected atoms, following the NetPlumber and VeriFlow dependency approach; full recompute is the fallback and the reference for differential testing.
+  failure_states: Declared failure scenarios (interface down, tunnel interface removed, address removed) are applied as snapshot transformations and checked independently. Each scenario's transformation rules are themselves a modeled assumption, for example that the kernel removes routes whose only nexthop device is deleted.
+properties:
+  - {id: PR-REACH, form: "exists h in S: outcome(h) delivers to D"}
+  - {id: PR-ISOLATE, form: "forall h in S: not delivers to D"}
+  - {id: PR-TRAVERSE, form: "forall h in S: egress(h) in T or verdict(h) is drop"}
+  - {id: PR-FORBID-DEST, form: "forall h in S with dst in F: verdict(h) is drop"}
+  - {id: PR-RESOLVER, form: "forall h in S with dst_port in {53, 853} and proto in {udp, tcp}: dst in R or verdict(h) is drop"}
+  - {id: PR-SHADOW, form: "rule r matches no atom not already decided by a higher rule"}
+  - {id: PR-FAILSAFE, form: "for every declared failure state, PR-TRAVERSE holds for tunnel-required space"}
+backends:
+  primary: BDD with atomic predicates, in-process, pure Rust
+  secondary: SMT via Z3, optional feature, used for differential testing and for properties quantified over failure combinations where enumeration exceeds the scenario bound
+validation_of_model:
+  - Differential testing against the live kernel in lab namespaces. For N random and boundary headers per scenario, compare model outcome with ip route get carrying matching mark, uid, iif, and protocol, and with nftables trace output from generated packets. Any divergence fails the gate.
+  - Differential testing between BDD and SMT backends on generated configurations.
+  - Property-based generation of rule sets with proptest.
+  - Kani proofs for bit-level header encoding and prefix-to-BDD functions.
+bounds:
+  bdd_nodes_default: 5000000
+  atoms_default: 100000
+  per_property_timeout_ms: 5000
+  overflow: result unknown with reason resource_bound and the bound reached
+complexity_notes: BDD size for prefix and range matches is linear in prefix length per field under the fixed order; atom count is worst-case exponential in rule count but bounded in practice by rule-field overlap. Endpoint rule sets are typically small, which is an assumption to be measured in the lab benchmark B-VERIFY-01, not a guarantee.
+diagram_ref: diagrams/formal-verification-pipeline.mmd

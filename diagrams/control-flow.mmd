@@ -1,0 +1,16 @@
+flowchart TB
+  start["Start"] --> probe["Capability probe"]
+  probe --> polc["Compile policies"]
+  polc -->|"ConfigurationSection"| conf["Configure collectors and analyzers"]
+  conf --> run["Start collectors under supervisor"]
+  run --> tick{"Epoch boundary"}
+  tick --> commit["Commit batch, publish snapshot"]
+  commit --> sched["Schedule analyzers for epoch"]
+  sched --> derive["Derive graph for previous epoch assertions"]
+  derive --> evalp["Evaluate RuleSection"]
+  commit -->|"config delta"| vq["Coalesce and run verification"]
+  vq --> evalp
+  evalp --> emit["Emit findings"]
+  emit --> tick
+  health["Health supervisor"] -->|"restart, shed level"| run
+  reload["Policy file change"] --> polc

@@ -1,0 +1,208 @@
+id: features
+version: 0.1.0
+feature_contract_fields: [id, purpose, requirements, depends_on, components, milestone, inputs, outputs, invariants, failure_semantics, acceptance_ref]
+features:
+  - id: F-MODEL
+    purpose: Canonical types, identifiers, evidence classes, and schemas shared by all components.
+    requirements: [NFR-04, NFR-10]
+    depends_on: []
+    components: [C-MODEL]
+    milestone: M0
+    invariants: [Every type has a JSON Schema counterpart and a round-trip property test.]
+  - id: F-LAB
+    purpose: Namespace laboratory and scenario runner producing ground-truth labeled runs.
+    depends_on: [F-MODEL]
+    components: [C-LAB]
+    milestone: M0
+  - id: F-VERIFY-GATES
+    purpose: Unified verification entry point producing machine-readable evidence.
+    depends_on: []
+    components: [C-XTASK]
+    milestone: M0
+  - id: F-SNAPSHOT
+    purpose: Point-in-time collection of interfaces, addresses, routes, rules, neighbors, sockets, resolver config.
+    requirements: [FR-OBS-01, FR-OBS-02, FR-OBS-03, FR-OBS-05, FR-OBS-14]
+    depends_on: [F-MODEL]
+    components: [C-WIN-IPHLP, C-WIN-PROC, C-WIN-CONFIG, C-NORMALIZE]
+    milestone: M1
+  - id: F-ATTRIB-SNAPSHOT
+    purpose: Socket-to-process attribution from sock_diag inodes and procfs fd tables.
+    requirements: [FR-ATT-01, FR-ATT-02, FR-ATT-04]
+    depends_on: [F-SNAPSHOT]
+    components: [C-WIN-PROC, C-STATE]
+    milestone: M1
+  - id: F-FINDINGS-CORE
+    purpose: Assertion store, finding construction, JSON and human renderers, explain.
+    requirements: [FR-UI-01, FR-UI-04]
+    depends_on: [F-MODEL]
+    components: [C-ASSERT, C-FINDINGS, C-CLI]
+    milestone: M1
+  - id: F-PATH-LOCAL
+    purpose: Local forwarding decision model for routes and policy rules.
+    requirements: [FR-PATH-01, FR-PATH-03]
+    depends_on: [F-SNAPSHOT]
+    components: [C-PATH]
+    milestone: M1
+  - id: F-SURFACE-BASIC
+    purpose: Listening socket inventory with bind scope.
+    requirements: [FR-SURF-01]
+    depends_on: [F-ATTRIB-SNAPSHOT, F-FINDINGS-CORE]
+    components: [C-AN-SURFACE]
+    milestone: M1
+  - id: F-LIVE-EVENTS
+    purpose: Netlink change subscriptions and eBPF socket lifecycle events.
+    requirements: [FR-OBS-04, FR-OBS-06]
+    depends_on: [F-SNAPSHOT]
+    components: [C-WIN-IPHLP, C-WIN-ETW]
+    milestone: M2
+  - id: F-PRIVSEP
+    purpose: Privileged collector process and unprivileged daemon with authenticated IPC.
+    requirements: [NFR-05]
+    depends_on: [F-SNAPSHOT]
+    components: [C-IPC, C-HEALTH, C-API]
+    milestone: M2
+  - id: F-FLOWS
+    purpose: Flow reconstruction with lifetimes, counters, and attribution sets.
+    depends_on: [F-LIVE-EVENTS]
+    components: [C-STATE]
+    milestone: M2
+  - id: F-HEALTH
+    purpose: Collector and pipeline health, drop accounting, visibility limitations.
+    requirements: [FR-OBS-14, NFR-03]
+    depends_on: [F-LIVE-EVENTS]
+    components: [C-HEALTH]
+    milestone: M2
+  - id: F-DNS-OBS
+    purpose: Plaintext DNS parsing and resolver inventory.
+    requirements: [FR-OBS-07, FR-DNS-01]
+    depends_on: [F-LIVE-EVENTS, F-PRIVSEP]
+    components: [C-WIN-ETW, C-WIN-PKT, C-PARSE, C-AN-DNS]
+    milestone: M3
+  - id: F-MITM-L2L3
+    purpose: ARP, NDP, gateway, DHCP, ICMP redirect detections.
+    requirements: [FR-MITM-01]
+    depends_on: [F-LIVE-EVENTS, F-BASELINE]
+    components: [C-AN-MITM]
+    milestone: M3
+  - id: F-BASELINE
+    purpose: Optional persisted baselines and hash-chained evidence journal.
+    depends_on: [F-FINDINGS-CORE]
+    components: [C-JOURNAL]
+    milestone: M3
+  - id: F-TRUSTSTORE
+    purpose: Trust store enumeration and root addition detection.
+    requirements: [FR-TLS-01]
+    depends_on: [F-BASELINE]
+    components: [C-WIN-TRUST, C-AN-TLS]
+    milestone: M3
+  - id: F-TLS-META
+    purpose: ClientHello and ServerHello metadata parsing.
+    requirements: [FR-OBS-08, FR-TLS-02]
+    depends_on: [F-DNS-OBS]
+    components: [C-PARSE, C-AN-TLS]
+    milestone: M4
+  - id: F-EXPOSURE
+    purpose: Observer classification, encryption boundaries, per-flow exposure matrices.
+    requirements: [FR-EXP-01, FR-EXP-02]
+    depends_on: [F-PATH-LOCAL, F-FLOWS, F-TLS-META, F-DNS-OBS, F-TUNNEL-OBS]
+    components: [C-AN-EXPOSURE]
+    milestone: M4
+  - id: F-TUNNEL-OBS
+    purpose: VPN and tunnel detection including xfrm.
+    requirements: [FR-OBS-11]
+    depends_on: [F-SNAPSHOT]
+    components: [C-WIN-IPHLP, C-WIN-CONFIG]
+    milestone: M4
+  - id: F-VPN-LEAK
+    purpose: Observed leak detection for IPv4, IPv6, DNS.
+    requirements: [FR-VPN-03, FR-DNS-02]
+    depends_on: [F-TUNNEL-OBS, F-FLOWS, F-DNS-OBS, F-PATH-LOCAL]
+    components: [C-AN-VPN]
+    milestone: M4
+  - id: F-GRAPH
+    purpose: Trust and exposure graph projection with queries.
+    depends_on: [F-EXPOSURE, F-FINDINGS-CORE]
+    components: [C-GRAPH]
+    milestone: M5
+  - id: F-POLICY
+    purpose: Policy language front end, IR, evaluation against assertions.
+    requirements: [FR-POL-01, FR-POL-02, FR-POL-03]
+    depends_on: [F-GRAPH]
+    components: [C-POLICY]
+    milestone: M6
+  - id: F-FORMAL
+    purpose: BDD header-space verification of routing, rules, and nftables subset including failure states.
+    requirements: [FR-VER-01, FR-VER-02, FR-VER-03, FR-VER-04, FR-VPN-01, FR-VPN-02]
+    depends_on: [F-POLICY, F-PATH-LOCAL]
+    components: [C-VERIFY]
+    milestone: M7
+  - id: F-SURFACE-REACH
+    purpose: Modeled external reachability of listening services.
+    requirements: [FR-SURF-02]
+    depends_on: [F-FORMAL, F-SURFACE-BASIC]
+    components: [C-AN-SURFACE]
+    milestone: M7
+  - id: F-IDS
+    purpose: Baseline and statistical behavioral detections.
+    requirements: [FR-IDS-01, FR-IDS-02, FR-IDS-03, FR-DNS-04]
+    depends_on: [F-FLOWS, F-BASELINE, F-POLICY]
+    components: [C-AN-IDS]
+    milestone: M8
+  - id: F-ACTIVE-VALIDATION
+    purpose: Authorized active TLS chain validation and Paris-style path probing.
+    requirements: [FR-MITM-02, FR-TOP-03]
+    depends_on: [F-POLICY, F-EXPOSURE]
+    components: [C-ACTIVE]
+    milestone: M8
+  - id: F-WIFI
+    purpose: Wireless profile tracking.
+    requirements: [FR-WIFI-01, FR-OBS-13]
+    depends_on: [F-BASELINE]
+    components: [C-WIN-WLAN, C-AN-WIFI]
+    milestone: M4
+  - id: F-PLUGINS
+    purpose: Wasm component plugins for analyzers, parsers, and output sinks.
+    depends_on: [F-POLICY, F-GRAPH]
+    components: [C-PLUGIN]
+    milestone: M9
+  - id: F-REMEDIATION
+    purpose: Advisory remediation proposals with verification and rollback.
+    requirements: [FR-REM-01, FR-REM-02]
+    depends_on: [F-FORMAL]
+    components: [C-REMEDIATE]
+    milestone: M10
+  - id: F-ENFORCE
+    purpose: Optional enforcement.
+    requirements: [FR-ENF-01]
+    depends_on: [F-REMEDIATION]
+    components: [C-ENFORCE]
+    milestone: M10
+  - id: F-PLATFORM-2
+    purpose: Linux adapter as second platform.
+    depends_on: [F-PRIVSEP, F-EXPOSURE]
+    components: [C-ADAPTER-LINUX]
+    milestone: M11
+  - id: F-CAPTURE
+    purpose: Encrypted rolling full-traffic capture.
+    requirements: [FR-CAP-01]
+    depends_on: [F-DNS-OBS, F-BASELINE]
+    components: [C-CAPTURE]
+    milestone: M3
+  - id: F-DECRYPT
+    purpose: Local decryption of key-exporting applications and per-application content views.
+    requirements: [FR-CAP-02, FR-CAP-03, FR-CAP-04, FR-CAP-05]
+    depends_on: [F-CAPTURE, F-TLS-META]
+    components: [C-DECRYPT]
+    milestone: M4
+  - id: F-PQ-RISK
+    purpose: Decrypt-later risk classification per flow.
+    requirements: [FR-EXP-04]
+    depends_on: [F-TLS-META]
+    components: [C-AN-TLS, C-AN-EXPOSURE]
+    milestone: M4
+  - id: F-CONTENT-ANALYSIS
+    purpose: What each application sends to each destination.
+    depends_on: [F-DECRYPT, F-IDS]
+    components: [C-AN-CONTENT]
+    milestone: M8
+diagram_ref: diagrams/feature-dependency-map.mmd

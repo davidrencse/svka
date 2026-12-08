@@ -1,0 +1,16 @@
+id: ADR-0004
+title: Threads and bounded channels instead of an async runtime in the core
+status: accepted
+date: 2026-12-08
+context: The pipeline has a small fixed number of I/O sources and CPU-bound analysis. Determinism and bounded memory are mandatory.
+decision: Use dedicated threads per collector and pipeline stage, crossbeam bounded channels, a single-writer state thread, and a fixed worker pool for analyzers. Tokio is not a dependency of core crates. The local API server may use blocking threads per connection with a connection cap.
+justification: [Fewer than twenty concurrent I/O sources do not need an async scheduler, backpressure is explicit in channel bounds, replay determinism is simpler without task scheduling nondeterminism, smaller dependency surface]
+alternatives:
+  - {option: Tokio throughout, rejected_because: adds scheduling nondeterminism and a large dependency without a concurrency requirement that needs it}
+  - {option: Single-threaded event loop with mio, rejected_because: analyzers are CPU-bound and benefit from parallel epochs}
+security: Smaller dependency tree.
+performance: Thread count bounded by configuration; channel capacity budgets in performance.yaml.
+maintenance: Some crates expose async-only APIs; such crates are excluded or wrapped in a dedicated thread.
+licensing: crossbeam is MIT/Apache-2.0.
+tradeoffs: Scaling to thousands of API clients is not supported, which is not a requirement.
+reconsider_when: A required dependency is async-only with no alternative, or API concurrency requirements exceed 64 clients.

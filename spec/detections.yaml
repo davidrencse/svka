@@ -1,0 +1,241 @@
+id: detections
+version: 0.1.0
+attack_version_pin: unresolved until M3 start
+windows_coverage:
+  rule: On Windows, indicators that need packets require the optional Npcap collector C-WIN-PKT. Without it each detection runs only its table-based indicators, its maximum confidence drops one level, and the finding lists the missing collector.
+  table_based: {D-ARP-01: [I1, I2 via neighbor table polling], D-GW-01: [all], D-NDP-01: [N1, N4 via neighbor and route tables], D-DHCP-01: [H2, H3 via adapter DHCP server and options], D-ICMP-01: [configuration check only], D-ROOT-01: [all], D-DNS-01: [all via DNS-Client ETW and UDP 53 flows], D-DNS-02: [Q2, Q3], D-ROUTE-01: [all], D-PROXY-01: [all], D-VPN-01: [all], D-VPN-02: [all], D-WIFI-01: [all], D-IDS-01: [all], D-IDS-02: [all], D-IDS-03: [all]}
+  packet_required: {D-ARP-01: [I3, I4], D-NDP-01: [N2, N3], D-DHCP-01: [H1], D-ICMP-01: [redirect observation], D-DNS-02: [Q1, Q4], D-TLS-01: [T1, T2]}
+contract_fields: [id, category, version, threat_model, attack_refs, telemetry, preconditions, algorithm, indicators, evidence_required, confidence_function, max_evidence_class, false_positive_scenarios, false_negative_scenarios, cost, verification, platform_limits, response, default_severity]
+detections:
+  - id: D-ARP-01
+    category: mitm
+    threat_model: An attacker on the same IPv4 broadcast domain sends forged ARP replies so that the endpoint maps the gateway or another peer IP to the attacker's MAC.
+    attack_refs: [T1557.002]
+    telemetry: [neighbor table events from C-COLLECT-NETLINK, ARP packets from C-COLLECT-PKT, gateway entity history]
+    preconditions: [IPv4 interface with a gateway or protected peer, neighbor events or ARP capture available]
+    algorithm:
+      - Maintain per (interface, ip) the ordered set of MAC bindings with first_seen, last_seen, and source (solicited reply, gratuitous, unsolicited reply).
+      - Indicator I1 when a protected IP binding changes MAC.
+      - Indicator I2 when two MACs claim the same protected IP within window W_conflict default 30 s.
+      - Indicator I3 when unsolicited ARP replies for a protected IP arrive at a rate above R default 1 per 5 s for 3 consecutive windows.
+      - Indicator I4 when one MAC claims more than K default 3 IPs including a protected IP and the MAC is not a declared router.
+      - Benign check B1 when the new MAC matches a policy-declared gateway MAC set or a VRRP or HSRP virtual MAC prefix and the old binding expired normally.
+    indicators: [I1, I2, I3, I4]
+    evidence_required: Observed neighbor or packet events for each indicator.
+    confidence_function: high when I2 and (I3 or I4); medium when I1 with I3 or I2 alone; low when I1 alone; B1 caps at low.
+    max_evidence_class: suspected
+    false_positive_scenarios: [Gateway hardware replacement, first-hop redundancy failover, roaming between access points sharing a subnet, virtualization bridges]
+    false_negative_scenarios: [Attacker poisons before engine start and stays consistent, attacker poisons only the gateway's cache in the reverse direction, capture permission absent so only neighbor table changes are seen]
+    cost: O(1) per ARP event; memory bounded by protected IP set and per-interface table cap.
+    verification: [S-MITM-ARP-01, S-FAILOVER-01]
+    platform_limits: Windows and macOS expose neighbor tables but packet-level ARP needs a capture driver or BPF device access.
+    response: Advise verifying gateway identity out of band, enabling a static neighbor entry for the gateway, or using a tunnel; never auto-modify the neighbor table.
+    default_severity: high
+  - id: D-GW-01
+    category: mitm
+    threat_model: Default gateway identity changes through DHCP, RA, route injection, or ARP manipulation.
+    telemetry: [routes, rules, neighbors, DHCP leases where readable, RA packets]
+    algorithm:
+      - Gateway identity is (interface, gateway ip, gateway mac, network profile id where network profile id derives from SSID and BSSID set or wired link identity).
+      - Compare against the profile's historical gateway set from the baseline and against policy trusted_gateways.
+      - Indicator G1 identity not in trusted set; G2 change within a profile without link-down event; G3 change concurrent with D-ARP-01 or D-NDP-01 indicators.
+    confidence_function: high when G2 and G3; medium when G1 and G2; low otherwise.
+    max_evidence_class: suspected
+    confirmed_violation_when: Policy requires gateway in trusted_gateways and the observed gateway is not in it.
+    false_positive_scenarios: [New network joined, ISP router replaced, DHCP pool change]
+    false_negative_scenarios: [Attacker reuses gateway MAC and IP after cutting the real gateway]
+    verification: [S-ROGUE-GW-01, S-FAILOVER-01]
+    default_severity: high
+  - id: D-NDP-01
+    category: mitm
+    threat_model: Forged Router Advertisements or Neighbor Advertisements redirect IPv6 traffic or inject DNS via RDNSS.
+    telemetry: [RA and NA packets, IPv6 routes and neighbors]
+    algorithm:
+      - Track routers by link-local address and MAC with advertised prefixes, lifetimes, RDNSS, and preference.
+      - Indicators N1 new router on a profile with a known router set; N2 RA with router lifetime 0 for the known router followed by a new router; N3 RDNSS change; N4 NA override for a router address from a different MAC.
+    confidence_function: high when N1 and (N2 or N4); medium when N1 or N3 alone on a profile marked trusted; low otherwise.
+    max_evidence_class: suspected
+    false_positive_scenarios: [Networks with multiple legitimate routers, IPv6 enabled on network for first time]
+    false_negative_scenarios: [IPv6 disabled at engine start but enabled by RA later and capture not running]
+    verification: [S-MITM-RA-01]
+    default_severity: high
+  - id: D-DHCP-01
+    category: mitm
+    attack_refs: [T1557.003]
+    threat_model: A rogue DHCP server provides a malicious gateway, resolver, or WPAD option.
+    algorithm:
+      - Record server identifiers and source MACs of all OFFER and ACK messages seen.
+      - Indicators H1 more than one distinct server responding within one transaction; H2 server identity differs from profile history; H3 option set change affecting routers, DNS servers, domain search, classless static routes option 121, or WPAD option 252.
+    confidence_function: high when H1 and H3; medium when H2 and H3; low otherwise.
+    max_evidence_class: suspected
+    notes: Option 121 classless static routes can install routes that bypass a VPN. H3 on option 121 also triggers D-VPN-03 re-verification.
+    false_positive_scenarios: [Redundant DHCP servers, network change]
+    verification: [S-MITM-DHCP-01]
+    default_severity: high
+  - id: D-ICMP-01
+    category: mitm
+    threat_model: ICMP or ICMPv6 redirects alter next hop for destinations.
+    telemetry: [redirect packets, route cache or exceptions from netlink, sysctl accept_redirects values]
+    algorithm: Report any redirect received; elevate when accept_redirects is enabled and a route exception matching the redirect target is subsequently observed.
+    confidence_function: high when redirect received and route exception observed; low when only received.
+    max_evidence_class: suspected
+    confirmed_violation_when: Policy forbids accepting redirects and sysctl permits it; this is a configuration violation independent of any redirect.
+    verification: [S-MITM-ICMP-01]
+    default_severity: medium
+  - id: D-ROOT-01
+    category: tls
+    attack_refs: [T1553.004]
+    threat_model: A trust anchor is added to a system or application trust store enabling interception.
+    telemetry: [trust store enumeration, file change notifications on anchor directories, package manager ownership of anchor files]
+    algorithm: Diff current anchors against baseline and against package-owned anchors. Indicator R1 anchor not owned by any package; R2 anchor added since baseline; R3 anchor has name constraints absent and recent notBefore.
+    confidence_function: high when R1 and R2; medium when R1 or R2; low when only R3.
+    max_evidence_class: suspected
+    confirmed_violation_when: Policy approved_certificate_authorities is set and an anchor outside it exists.
+    false_positive_scenarios: [Enterprise root deployed by device management, developer tooling local CAs, Windows on-demand installation of roots from the Microsoft trusted root list which is excluded on Windows by checking that list]
+    verification: [S-TLS-ROOT-01]
+    default_severity: high
+  - id: D-TLS-01
+    category: tls
+    threat_model: Connections that should be encrypted occur in plaintext, or negotiate deprecated versions.
+    telemetry: [flows, ClientHello and ServerHello metadata, policy-required encryption]
+    algorithm: For flows attributed to applications under an encryption requirement, indicator T1 first payload to a destination port is not a TLS or QUIC handshake; T2 ServerHello version below policy minimum; T3 HTTP on port 80 to a host previously seen with TLS.
+    confidence_function: high for T1 or T2 under explicit policy requirement; medium for T3.
+    max_evidence_class: confirmed_violation
+    verification: [S-PLAINTEXT-01]
+    default_severity: medium
+  - id: D-TLS-02
+    category: tls
+    milestone: M8
+    threat_model: An intermediary substitutes the server certificate.
+    telemetry: [authorized active validation results from C-ACTIVE, policy pin sets, trust store]
+    algorithm: For policy-listed hosts, C-ACTIVE connects over the same egress interface, records the full chain, and compares against pin sets and against the chain obtained via an alternate path when policy authorizes one.
+    max_evidence_class: confirmed_compromise
+    compromise_criteria_ref: evidence-model#compromise_criteria
+    false_positive_scenarios: [CDN certificate rotation, pins out of date, declared enterprise inspection]
+    false_negative_scenarios: [Interceptor targets only specific applications or SNI patterns not validated, interceptor allowlists the engine's validation fingerprint]
+    verification: [S-TLS-MITM-01]
+    default_severity: critical
+  - id: D-TLS-03
+    category: tls
+    milestone: M4
+    threat_model: Traffic recorded today could be decrypted later because it is plaintext, weak, or protected only by classical key exchange.
+    telemetry: [ServerHello metadata from C-WIN-PKT, tunnel configuration]
+    algorithm: Assign exposure-model#decrypt_later_risk to each flow. Emit one finding per application and destination class with counts per risk class; plaintext and weak produce findings, classical produces an info summary unless policy requires post_quantum_hybrid.
+    max_evidence_class: observed
+    confirmed_violation_when: Policy requires a minimum risk class for an application or destination and a flow falls below it.
+    false_positive_scenarios: [Unknown hybrid group codepoints classified as classical until the registry table is updated]
+    verification: [S-PQ-01]
+    default_severity: low
+  - id: D-DNS-01
+    category: dns
+    threat_model: DNS goes to a resolver not approved by policy.
+    algorithm: For each observed DNS transaction or encrypted DNS flow, resolve resolver entity and check membership in approved_resolvers with transport requirement.
+    max_evidence_class: confirmed_violation
+    verification: [S-DNS-RESOLVER-01]
+    default_severity: medium
+  - id: D-DNS-02
+    category: dns
+    threat_model: Responses are spoofed, hijacked, or rewritten.
+    algorithm:
+      - Indicator Q1 two or more responses for the same query id, question, and source port with differing answers within the transaction window.
+      - Q2 NXDOMAIN for a name that resolved in the baseline replaced by an answer pointing to a non-baseline address range.
+      - Q3 public name resolving to private, loopback, or link-local addresses when not covered by a split-DNS policy.
+      - Q4 response source address differs from the queried resolver.
+    confidence_function: high for Q1 or Q4; medium for Q3; low for Q2.
+    max_evidence_class: suspected
+    false_positive_scenarios: [CDN geo answers, split-horizon enterprise DNS, captive portals]
+    verification: [S-DNS-SPOOF-01, S-CAPTIVE-01]
+    default_severity: high
+  - id: D-DNS-03
+    category: dns
+    threat_model: DNS rebinding toward local services.
+    algorithm: For a name, answers alternate between public and private or loopback ranges within TTL-scaled window, and a local process connects to the private answer.
+    max_evidence_class: suspected
+    default_severity: medium
+  - id: D-DNS-04
+    category: intrusion
+    attack_refs: [T1071.004, T1572]
+    algorithm: Per registrable domain over window W default 10 min compute unique subdomain count, mean label length, Shannon entropy of the leftmost labels, ratio of TXT and NULL queries, and total query bytes. Indicators fire when at least three metrics exceed configurable thresholds simultaneously.
+    max_evidence_class: suspected
+    false_positive_scenarios: [Anti-virus reputation lookups, CDN hash-based names, DKIM and service discovery]
+    default_severity: medium
+  - id: D-ROUTE-01
+    category: mitm
+    threat_model: Routes are altered to redirect traffic.
+    algorithm: On route or rule change deltas, recompute forwarding decisions for policy-protected destination classes and report changes in egress interface or next hop not preceded by a link state change or a declared VPN connect event.
+    max_evidence_class: suspected
+    verification: [S-ROUTE-CHANGE-01]
+    default_severity: high
+  - id: D-PROXY-01
+    category: mitm
+    threat_model: Unexpected proxy configuration redirects traffic.
+    algorithm: Track system and process environment proxy settings and PAC sources; indicator on new or changed proxy not in policy approved_proxies.
+    max_evidence_class: suspected
+    default_severity: medium
+  - id: D-VPN-01
+    category: vpn
+    threat_model: Traffic required to traverse a tunnel egresses another interface.
+    algorithm: For each observed flow whose destination is in tunnel-required scope, check the egress interface recorded at connect time and the forwarding decision; violation if not the tunnel.
+    max_evidence_class: confirmed_violation
+    verification: [S-VPN-LEAK-V4-01, S-VPN-LEAK-V6-01]
+    default_severity: high
+  - id: D-VPN-02
+    category: vpn
+    threat_model: DNS leaks outside the tunnel.
+    algorithm: DNS transactions in tunnel-required scope that egress a non-tunnel interface or target a resolver not reachable through the tunnel.
+    max_evidence_class: confirmed_violation
+    verification: [S-VPN-DNS-LEAK-01]
+    default_severity: high
+  - id: D-VPN-03
+    category: vpn
+    threat_model: Configuration permits escape when the tunnel fails.
+    algorithm: Formal check of tunnel-required header space under failure state tunnel_down via C-VERIFY; counterexamples report header and egress.
+    max_evidence_class: formally_verified
+    verification: [S-VPN-KILLSWITCH-01]
+    default_severity: high
+  - id: D-WIFI-01
+    category: wireless
+    algorithm: Per SSID profile track BSSIDs, security suite, PMF capability, and channel; indicators W1 new BSSID with weaker security suite for a known SSID; W2 association to open network with same SSID as a protected profile; W3 PMF required previously and absent now.
+    max_evidence_class: suspected
+    platform_limits: Scan data and security details vary by driver; management frames are not observed without monitor mode, which is not assumed.
+    default_severity: high
+  - id: D-WIFI-02
+    category: wireless
+    algorithm: Captive portal detection via RFC 8908 API data when advertised or OS connectivity check state; reported as info and used to suppress D-DNS-02 Q3 during portal state.
+    max_evidence_class: observed
+    default_severity: info
+  - id: D-SURF-01
+    category: attack_surface
+    algorithm: Listening sockets bound to non-loopback addresses are classified by modeled reachability per source zone from C-VERIFY; services with plaintext authentication protocols are flagged.
+    max_evidence_class: formally_verified
+    default_severity: medium
+  - id: D-IDS-01
+    category: intrusion
+    algorithm: New (application, registrable domain or destination AS) pair relative to baseline, after baseline warm-up period default 7 days.
+    max_evidence_class: suspected
+    default_severity: low
+  - id: D-IDS-02
+    category: intrusion
+    attack_refs: [T1071]
+    algorithm: Per (application, destination) connection start times in window default 24 h; require at least 8 intervals; compute median interval m, median absolute deviation d, dispersion d divided by m, and Bowley skewness; indicator when dispersion at most 0.1 and m between 10 s and 6 h.
+    confidence_function: high when at least 24 intervals and dispersion at most 0.05; medium when at least 12 intervals; low otherwise.
+    max_evidence_class: suspected
+    false_positive_scenarios: [Update checkers, telemetry heartbeats, NTP, push notification keepalives]
+    default_severity: low
+  - id: D-IDS-03
+    category: intrusion
+    attack_refs: [T1041, T1048]
+    algorithm: Per application hourly outbound bytes; robust z equals value minus baseline median divided by 1.4826 times MAD; indicator when z exceeds 6 and absolute volume exceeds floor default 50 MiB.
+    max_evidence_class: suspected
+    default_severity: medium
+  - id: D-IDS-04
+    category: intrusion
+    attack_refs: [T1046]
+    algorithm: Inbound connection attempts from one source to at least 10 distinct local ports or at least 20 distinct local addresses within 60 s, from conntrack or firewall drop counters.
+    max_evidence_class: suspected
+    default_severity: low
+  - id: D-CFG-01
+    category: configuration
+    algorithm: Diff of firewall, routing, resolver, and proxy configuration against the last accepted baseline; changes are reported with responsible process when the change event can be attributed.
+    max_evidence_class: observed
+    default_severity: info

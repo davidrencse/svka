@@ -1,0 +1,25 @@
+id: ADR-0020
+title: Encrypted rolling content capture and key-log decryption of the owner's own traffic
+status: accepted
+date: 2026-12-08
+decided_by_owner: [Key logging first, Rolling encrypted recording]
+context: The owner wants to see what their own applications send and to understand what could be read now or later. The original design stored no contents and decrypted nothing.
+decision:
+  capture: Optional full-packet capture through Npcap into encrypted, size-capped and age-capped rolling segments, default caps 4 GiB and 24 h.
+  decryption: Only with TLS session secrets exported by the endpoint's own applications in the NSS key log format, such as Firefox and Chromium-based browsers when SSLKEYLOGFILE is set. No interception proxy and no installed root certificate.
+  exposure_question: What observers can read is answered without decryption by the exposure matrix and the decrypt-later risk class; decryption answers what the destination, which reads everything, receives.
+justification:
+  - Key logging decrypts without weakening the trust store or breaking certificate pinning.
+  - Rolling caps bound disk use and the amount of sensitive data at rest.
+  - Encryption at rest with a DPAPI-wrapped key limits theft by other users and offline disk access.
+alternatives:
+  - {option: Interception proxy with a locally generated root CA, rejected_because: a stolen CA key would let malware impersonate any site and pinned applications break; reconsider as an explicit opt-in session mode in a later ADR}
+  - {option: Unlimited retention, rejected_because: storage growth and unbounded sensitive data}
+  - {option: Metadata only, rejected_because: owner requirement}
+security: See security#threats T-15, T-16, T-17 and security#privacy.content_capture.
+performance: Measured by B-CAPTURE-01.
+maintenance: Key log support differs by browser build and policy; status per application recorded in platforms.yaml at M4.
+licensing: Npcap installed by the user under its own license.
+tradeoffs: [Most native Windows applications using SChannel do not export keys and stay undecrypted, Requires Npcap, Capture store is a high-value target]
+reconsider_when: Owner needs content visibility for applications without key export.
+recheck: Confirm current SSLKEYLOGFILE support in Firefox and Chrome on Windows and any enterprise policy that disables it before M4.

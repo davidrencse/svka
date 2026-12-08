@@ -1,0 +1,15 @@
+flowchart LR
+  req["1 Refine requirements"] --> spec["2 Spec approved by human"]
+  spec --> arch["3 Architecture gate"]
+  arch --> plan["4 Decompose into tasks"]
+  plan --> assign["5 Assign with non-overlapping paths"]
+  assign --> impl["6 Implement and test in worktree"]
+  impl --> gates["7 cargo xtask verify"]
+  gates --> ev["8 Evidence bundle, independently re-run"]
+  ev --> rev["9 Independent review, security review"]
+  rev -->|"fail, at most 3 cycles"| impl
+  rev -->|"cycles exhausted"| esc["Escalate to human"]
+  rev -->|"pass"| merge["11 Integrate with evidence for merge tree"]
+  merge --> know["12 Update known limitations and debt"]
+  know --> reval["13 Revalidate contracts"]
+  reval --> req

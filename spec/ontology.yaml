@@ -1,0 +1,91 @@
+id: ontology
+version: 0.1.0
+rules:
+  - Every identifier in schemas, policies, CLI output, and code that denotes a domain concept uses a term defined here, in its canonical spelling.
+  - Synonyms listed under forbidden_synonyms are rejected by the ontology lint gate in schema field names, policy keywords, and CLI output keys.
+  - A term's definition is normative. A component may refine a term only by adding constraints, never by widening it.
+terms:
+  endpoint:
+    definition: The single host on which the engine runs and whose network environment is analyzed.
+    forbidden_synonyms: [device-under-test, agent-host]
+  network_entity:
+    definition: Any identifiable participant in or component of the endpoint's network environment, local or remote, represented as a node in the trust graph. Includes processes, sockets, interfaces, devices, resolvers, autonomous systems, operators, and remote services.
+    has_identity: entity_id derived deterministically from kind plus stable identifying attributes
+  process:
+    definition: An operating-system execution context identified by the tuple (boot_id, pid, start_time). The pid alone is never an identity.
+  application:
+    definition: A grouping of processes sharing an executable identity (path plus content hash when available, or code-signing identity on platforms that provide one).
+  socket:
+    definition: A kernel transport endpoint identified by (netns, protocol, local address, local port, remote address, remote port, kernel cookie when available).
+  network_flow:
+    definition: A bidirectional sequence of transport-layer packets sharing a five-tuple within a namespace and a bounded lifetime, with byte and packet counters, timing, and attribution set.
+    forbidden_synonyms: [session, stream]
+    notes_ref: architecture#C-STATE
+  connection:
+    definition: A network_flow whose transport protocol has an explicit establishment phase (TCP, QUIC handshake observed). Every connection is a flow; not every flow is a connection.
+  interface:
+    definition: A kernel network interface in a specific namespace, identified by (netns, ifindex, ifname at time of observation) and typed physical, virtual, tunnel, bridge, loopback, or unknown.
+  intermediary:
+    definition: A network_entity positioned on a forwarding path between the endpoint and a destination, or on a dependency path such as name resolution, that handles the endpoint's traffic.
+  observer:
+    definition: A network_entity that is positioned such that it can read some attribute of the endpoint's traffic. Being an observer is a positional capability, never an assertion of activity.
+    forbidden_synonyms: [eavesdropper, attacker, snooper]
+  exposure:
+    definition: A triple (observer, observable_attribute, flow or flow class) asserting that, under stated assumptions, the observer can read or infer the attribute. Exposure carries an evidence class and is never an assertion of actual observation.
+  modification_capability:
+    definition: A triple (entity, capability in {drop, delay, modify, inject, redirect, terminate_tls}, flow or flow class) with the same epistemic status as exposure.
+  trust:
+    definition: An explicit, user-declared or default-policy-declared reliance of the endpoint on an entity for a security property (confidentiality, integrity, authenticity, availability). Trust is never inferred by the engine; it is configured or defaulted and always visible.
+  trust_boundary:
+    definition: A partition edge between two trust zones across which a flow changes the set of entities that must be trusted for a property to hold.
+  trust_zone:
+    definition: A named set of entities that share a trust declaration.
+  confidentiality:
+    definition: The property that an attribute of a flow is readable only by an explicitly trusted set of entities.
+  integrity:
+    definition: The property that a flow's content or metadata cannot be altered undetectably by an entity outside an explicitly trusted set.
+  encryption_boundary:
+    definition: A pair of entities between which a given attribute is cryptographically protected, together with the protocol and the keys' owning entities.
+  interception:
+    definition: The act, by an intermediary, of terminating or reading protected traffic in a manner not authorized by the trust declaration. Interception is an event; only evidence of the act can support it.
+  compromise:
+    definition: A state in which an entity's behavior violates its trust declaration. Confirmed compromise requires satisfying the explicit criteria in evidence-model#compromise_criteria.
+  evidence:
+    definition: An immutable record of an observation or derivation, with provenance, timestamp semantics, and validity interval.
+  observation:
+    definition: Evidence produced directly by a collector reading a kernel or OS interface or a packet.
+  inference:
+    definition: Evidence produced by a deterministic derivation rule from other evidence and named assumptions.
+  assumption:
+    definition: A named, versioned proposition taken as true without evidence, declared in configuration, policy, or the model registry, and referenced by every inference that depends on it.
+  assertion:
+    definition: A typed proposition about entities, held in the assertion store, with evidence class, confidence, validity interval, and supporting evidence ids.
+  finding:
+    definition: A user-facing record that aggregates assertions into a statement about security relevance, carrying the fields in evidence-model#finding_contract.
+    forbidden_synonyms: [alert, alarm, incident]
+  notification:
+    definition: A delivery of a finding to a sink according to policy. Notifications are not findings.
+  policy:
+    definition: A named, versioned set of typed rules that declare trust, requirements, prohibitions, thresholds, and responses.
+  invariant:
+    definition: A policy rule that must hold over every state or every packet in a modeled header space.
+  requirement:
+    definition: A policy rule that must hold over observed state.
+  violation:
+    definition: An assertion that a requirement or invariant does not hold, with a witness.
+  counterexample:
+    definition: A concrete witness to a violation, either an observed flow or a synthesized packet header plus path, with the evidence that grounds it.
+  verification:
+    definition: A procedure that decides a property over a declared model, producing holds, violated with counterexample, or unknown with coverage gaps.
+  visibility_limitation:
+    definition: A record stating what the engine cannot observe, for which scope, for how long, and why.
+  remediation:
+    definition: A proposed, unapplied configuration change with reason, expected effect, side effects, verification result, and rollback.
+  enforcement:
+    definition: An applied change to system networking behavior performed by the optional enforcement subsystem under explicit authorization.
+  collector:
+    definition: A component that reads one OS or kernel facility and emits raw events with a declared visibility contract.
+  analyzer:
+    definition: A component that reads the state model and assertion store and emits assertions. Analyzers never read collectors directly.
+  baseline:
+    definition: A persisted, versioned summary of previously observed state used by comparative detectors.

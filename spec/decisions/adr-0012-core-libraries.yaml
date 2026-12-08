@@ -1,0 +1,20 @@
+id: ADR-0012
+title: Core library selections
+status: accepted
+date: 2026-12-08
+recheck: Confirm current maintenance status and licenses of each crate at M0.
+decisions:
+  - {area: serialization, choice: serde and serde_json, alternatives: [simd-json], reason: ubiquity and correctness; simd-json only if B-PIPE-01 shows JSON output as bottleneck}
+  - {area: cli, choice: clap with derive, alternatives: [argh, lexopt], reason: completions, help generation, subcommand ergonomics}
+  - {area: hashing, choice: blake3, alternatives: [sha2], reason: speed and keyed mode}
+  - {area: netlink, choice: rtnetlink family crates netlink-packet-route and netlink-sys used synchronously, alternatives: [neli, hand-written], reason: maintained typed message definitions; synchronous use avoids Tokio}
+  - {area: nftables, choice: nf_tables netlink decoding via hand-written module over netlink-sys, alternatives: [invoking nft -j], reason: no subprocess and no JSON parsing of a CLI output in the privileged process; nft -j used only in lab as ground truth}
+  - {area: dns parsing, choice: hand-written bounded parser, alternatives: [hickory-proto, simple-dns], reason: allocation limits and minimal surface; hickory-proto used as differential oracle in tests}
+  - {area: tls parsing, choice: hand-written ClientHello and ServerHello parser, alternatives: [tls-parser], reason: same; tls-parser as differential oracle}
+  - {area: active tls, choice: rustls with webpki verification, alternatives: [openssl, native-tls], reason: no C in validation path}
+  - {area: persistent maps, choice: imbl, alternatives: [rpds, copy-on-write Arc<HashMap>], reason: structural sharing for epoch snapshots; benchmark before acceptance}
+  - {area: property testing, choice: proptest}
+  - {area: fuzzing, choice: cargo-fuzz with libFuzzer}
+  - {area: model checking, choice: Kani for bit-level and arithmetic functions}
+  - {area: benchmarks, choice: criterion}
+licensing: All candidates are MIT, Apache-2.0, or both, to be confirmed by cargo-deny.

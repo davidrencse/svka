@@ -1,0 +1,77 @@
+id: trust-graph
+version: 0.1.0
+definition: At epoch N the trust graph G_N is a directed, typed, attributed multigraph computed as derive(R, A_N) where A_N is the set of assertions valid at epoch N and R is the versioned set of derivation rules. G_N is never written directly.
+node:
+  fields: [entity_id, kind, identity_attributes, labels, trust_zone_ids, first_seen, last_seen]
+  identity: entity_id is BLAKE3 over kind and canonical identity attributes; identity attributes per kind are fixed by schema and a change in them creates a new entity linked by a same_as_candidate edge when an inference rule supports continuity.
+  kinds:
+    - {kind: process, identity: [boot_id, pid, start_time]}
+    - {kind: application, identity: [executable_path, executable_hash_or_signer]}
+    - {kind: user, identity: [uid, namespace_owner]}
+    - {kind: socket, identity: [netns_id, socket_cookie_or_tuple]}
+    - {kind: interface, identity: [netns_id, ifindex, permanent_hw_address_or_name]}
+    - {kind: netns, identity: [netns_inode, boot_id]}
+    - {kind: link_peer, identity: [interface_entity, hw_address]}
+    - {kind: gateway, identity: [interface_entity, ip_address, hw_address]}
+    - {kind: access_point, identity: [ssid, bssid]}
+    - {kind: dhcp_server, identity: [interface_entity, server_identifier, hw_address]}
+    - {kind: resolver, identity: [address, port, transport, server_name_when_encrypted]}
+    - {kind: proxy, identity: [address, port, protocol]}
+    - {kind: tunnel, identity: [interface_entity_or_xfrm_policy, type, peer_endpoint]}
+    - {kind: vpn_provider, identity: [user_declared_name]}
+    - {kind: certificate_authority, identity: [subject_key_identifier_or_spki_hash]}
+    - {kind: autonomous_system, identity: [asn]}
+    - {kind: network_operator, identity: [user_declared_or_dataset_name]}
+    - {kind: remote_service, identity: [address, port, protocol, server_name_when_known]}
+    - {kind: trust_zone, identity: [policy_zone_name]}
+    - {kind: policy, identity: [policy_name, policy_version]}
+    - {kind: unknown_segment, identity: [path_id, segment_index]}
+edge:
+  fields: [edge_id, kind, source, target, evidence_class, confidence, validity_from, validity_to, assertion_ids, assumption_ids, rule_id, rule_version, attributes]
+  kinds:
+    - {kind: owns, source: [process, user], target: [socket, process]}
+    - {kind: instance_of, source: process, target: application}
+    - {kind: communicates_with, source: socket, target: remote_service, attributes: [flow_ids]}
+    - {kind: routes_through, source: [socket, interface, tunnel], target: [interface, gateway, tunnel, unknown_segment, autonomous_system]}
+    - {kind: resolves_through, source: [process, application], target: resolver}
+    - {kind: encapsulates, source: tunnel, target: [socket, tunnel], attributes: [protected_attributes]}
+    - {kind: encrypts, source: [socket, tunnel], target: [remote_service, tunnel], attributes: [protocol, version, protected_attributes]}
+    - {kind: terminates_tls, source: [proxy, remote_service], target: socket}
+    - {kind: trusts, source: [application, process, trust_zone], target: [certificate_authority, resolver, gateway, vpn_provider, network_operator]}
+    - {kind: authenticates, source: [remote_service, tunnel], target: certificate_authority}
+    - {kind: can_observe, source: any, target: socket, attributes: [observable_attributes]}
+    - {kind: can_modify, source: any, target: socket, attributes: [capabilities]}
+    - {kind: can_redirect, source: [gateway, resolver, dhcp_server, link_peer, access_point], target: [socket, process]}
+    - {kind: crosses_trust_boundary, source: socket, target: trust_zone}
+    - {kind: violates, source: any, target: policy, attributes: [rule_id, witness]}
+    - {kind: depends_on, source: any, target: any, attributes: [property]}
+    - {kind: member_of, source: any, target: trust_zone}
+    - {kind: same_as_candidate, source: any, target: any}
+semantics:
+  temporal: An edge exists in G_N iff validity_from is at or before epoch N time and validity_to is absent or after it.
+  monotonic_derivation: Derivation rules are pure functions of assertions. Adding an assertion never removes an edge except through supersession of the assertion that produced it.
+  class_inheritance: An edge's evidence_class is determined by its rule's class mapping and the promotion rules in evidence-model. can_observe and can_modify edges always have class potential_exposure.
+  assumption_guard: A rule whose output would be classed observed or formally_verified rejects any input classed inferred, suspected, or unknown, and emits the edge as inferred instead. This prevents promotion of unsupported assumptions.
+queries:
+  - id: Q-REACH
+    description: Entities reachable from a source via a set of edge kinds within a validity window.
+    algorithm: Breadth-first search over a filtered view; O(V+E).
+  - id: Q-OBSERVERS
+    description: For a flow, all entities with can_observe edges and the attribute sets they can read.
+    algorithm: Lookup of exposure assertions from C-AN-EXPOSURE projected as edges.
+  - id: Q-DEPENDENCY
+    description: For a security property of a flow, the minimal set of entities that must be trusted.
+    algorithm: Collect depends_on edges for the property and compute the transitive closure; report entities not covered by any trusts edge as untrusted dependencies.
+  - id: Q-ATTACK-PATH
+    description: Paths from an untrusted entity to a protected asset through can_redirect, can_modify, resolves_through, routes_through.
+    algorithm: Bounded-length simple path enumeration with a configurable depth bound default 6 and result bound default 64; reports truncation.
+  - id: Q-POLICY-WITNESS
+    description: For a violates edge, the subgraph witnessing the violation.
+  - id: Q-DIFF
+    description: Edge set difference between two epochs or two persisted baselines.
+incremental_update: Each derivation rule declares its input assertion kinds. On epoch commit only rules whose inputs changed run, over the changed assertion keys. Removal of an assertion removes exactly the edges it produced.
+bounds:
+  nodes_default: 50000
+  edges_default: 250000
+  overflow: Least recently refreshed remote_service and socket nodes are evicted first; eviction is counted and surfaced as a visibility limitation on graph completeness.
+diagram_ref: diagrams/network-trust-graph.mmd

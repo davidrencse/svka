@@ -1,0 +1,242 @@
+id: research
+version: 0.1.0
+provenance:
+  method: Analysis from established public knowledge of the listed systems, standards, and papers. Live web retrieval was not performed while drafting this version.
+  consequences:
+    - Version numbers, current feature sets, and licenses of third-party systems may have changed and must be rechecked before any ADR that depends on them is accepted. Each such dependency is marked recheck in the ADR.
+    - No performance figures from third-party systems are quoted, because none were measured or retrieved.
+    - Items with status verify_before_reliance are believed accurate but are known to be fast-moving or uncertain.
+  classification_keys:
+    established: Long-standing, widely documented facts about design or behavior.
+    verify_before_reliance: Plausible but time-sensitive or uncertain; must be checked against primary sources.
+    proposed: An engineering conclusion of this specification, not a research finding.
+systems:
+  - name: Wireshark
+    category: packet analysis
+    architecture: Interactive dissector framework over libpcap or Npcap capture files and live capture. Dissectors in C and Lua form a protocol tree per packet.
+    collection: Raw packet capture at an interface.
+    strengths: [Extremely broad protocol coverage, precise per-field decoding, TLS decryption when given key logs]
+    weaknesses: [No process attribution in standard capture, no trust or exposure model, history of dissector memory-safety vulnerabilities in C code, not designed for continuous unattended operation]
+    status: established
+    lesson: Protocol parsers are the largest attack surface of any analyzer. Parse the minimum, in a memory-safe language, in an unprivileged sandbox, with fuzzing as a merge gate.
+  - name: Zeek
+    category: network security monitoring
+    architecture: Event engine converts packets into protocol events; a domain-specific scripting language consumes events and maintains state; logs are structured per protocol.
+    collection: Passive capture at a network vantage point.
+    strengths: [Event abstraction separates parsing from policy, rich connection and protocol logs, scriptable detection]
+    weaknesses: [Network vantage point not endpoint, no process attribution, scripting language is Turing-complete which complicates static guarantees]
+    status: established
+    lesson: The parse-to-events-to-policy separation is sound. A deliberately non-Turing-complete policy language gives static analyzability Zeek scripts lack.
+  - name: Suricata and Snort
+    category: signature-based IDS and IPS
+    architecture: Multithreaded packet pipelines with protocol detection and rule matching. Snort 3 and Suricata support inline prevention.
+    strengths: [Mature rule ecosystems, high-throughput multi-pattern matching]
+    weaknesses: [Signature-centric, high false-positive tuning burden, no endpoint context]
+    status: established
+    lesson: Rule-based detection needs suppression, thresholding, and versioned rule provenance as first-class features, not afterthoughts.
+  - name: Batfish
+    category: network configuration verification
+    architecture: Parses vendor router configurations into a vendor-independent model, computes the data plane, and answers reachability and policy questions, with optional symbolic analysis.
+    strengths: [Vendor-independent model, explicit handling of unrecognized configuration lines, counterexample flows]
+    weaknesses: [Targets network devices, not endpoint OS stacks; heavyweight JVM service]
+    status: established
+    lesson: Explicitly reporting unrecognized configuration lines is the correct honesty model. Endpoint verification must report unmodeled nftables expressions, eBPF hooks, and socket marks the same way.
+  - name: Header Space Analysis
+    category: formal network verification
+    reference: Kazemian, Varghese, McKeown, NSDI 2012
+    method: Packets as points in a header space; network boxes as transfer functions on wildcard expressions; reachability by composing transfer functions.
+    status: established
+    lesson: Transfer-function composition is the right abstraction for an endpoint stack of routing rules, policy rules, and firewall chains.
+  - name: NetPlumber
+    category: incremental verification
+    reference: Kazemian et al., NSDI 2013
+    method: Incremental HSA via a plumbing graph of rule dependencies to recheck only affected policies on rule updates.
+    status: established
+    lesson: Incremental recheck keyed by rule dependency is needed for continuous verification on configuration change events.
+  - name: VeriFlow
+    category: real-time data-plane verification
+    reference: Khurshid et al., NSDI 2013
+    method: Partitions header space into equivalence classes affected by a rule change using a multi-dimensional trie and checks only those classes.
+    status: established
+    lesson: Equivalence-class partitioning bounds verification cost per change.
+  - name: Atomic predicates
+    category: verification algorithm
+    reference: Yang and Lam, ICNP 2013 and IEEE/ACM ToN 2016
+    method: Compute the minimal set of disjoint BDD predicates such that every rule predicate is a union of atoms; reachability becomes set operations on atom identifiers.
+    status: established
+    lesson: Atom-based reachability over BDDs is well suited to small endpoint rule sets and yields compact counterexamples.
+  - name: Minesweeper
+    category: control-plane verification
+    reference: Beckett et al., SIGCOMM 2017
+    method: SMT encoding of the control plane to verify properties across all failures and environments.
+    status: established
+    lesson: SMT is appropriate when properties quantify over environment changes, such as all tunnel-failure states. Reserved for failover verification.
+  - name: Portmaster
+    category: endpoint application firewall and privacy
+    architecture: Open-source userspace service with kernel integration for per-application connection control, DNS filtering via its own resolver, and SPN privacy network.
+    strengths: [Per-app network control, local DNS interception for visibility, open source]
+    weaknesses: [Enforcement-centric, does not model observers or exposure]
+    status: verify_before_reliance
+    lesson: Owning the resolver gives DNS visibility but makes the tool an intermediary itself. This engine observes resolvers rather than becoming one.
+  - name: GlassWire
+    category: endpoint network monitor
+    strengths: [Accessible per-app bandwidth history and new-connection alerts]
+    weaknesses: [Closed source, no formal model, limited explanation of security implications]
+    status: verify_before_reliance
+  - name: OpenSnitch
+    category: Linux application firewall
+    architecture: Daemon intercepts new connections via nfqueue and eBPF for attribution, prompts a UI over gRPC for allow or deny rules.
+    strengths: [Open-source per-process connection attribution on Linux, eBPF-assisted PID resolution]
+    weaknesses: [Attribution races with short-lived processes are known, interactive prompting model]
+    status: established
+    lesson: Attribution must be captured at socket creation and connect time in kernel context, not resolved later from procfs.
+  - name: Little Snitch
+    category: macOS application firewall
+    architecture: Uses Apple Network Extension content filter APIs in current versions.
+    lesson: On macOS, per-flow process attribution is available through Network Extension filter providers, which require entitlements and notarized distribution.
+    status: verify_before_reliance
+  - name: Wazuh
+    category: host-based security monitoring
+    strengths: [File integrity, log analysis, rules with levels]
+    weaknesses: [Manager-agent architecture with central server, limited network trust modeling]
+    status: established
+    lesson: Avoid a server dependency. Rule levels conflate severity and confidence; keep them separate.
+  - name: osquery
+    category: endpoint state as SQL tables
+    architecture: Virtual tables over OS facilities, including process_open_sockets, listening_ports, routes, arp_cache, interface_addresses, certificates.
+    strengths: [Uniform query surface across Linux, Windows, macOS; read-only by design]
+    weaknesses: [Snapshot polling misses short-lived connections unless evented tables are enabled; no semantics beyond tables]
+    status: established
+    lesson: osquery's table set is a good checklist of cross-platform state sources and of their per-platform availability.
+  - name: Falco
+    category: runtime security
+    architecture: Kernel event source via kernel module or eBPF probe; rule engine over syscall events with container metadata.
+    strengths: [Syscall-level attribution with container context, YAML rules]
+    weaknesses: [Syscall-centric, not network-topology aware]
+    status: established
+  - name: Tetragon
+    category: eBPF runtime observability and enforcement
+    architecture: eBPF programs with in-kernel filtering and policy defined in TracingPolicy resources; process lineage tracking.
+    strengths: [In-kernel filtering reduces event volume, process ancestry maintained from exec events]
+    status: established
+    lesson: Filter in kernel to bound event volume; maintain process lineage from exec and exit events rather than procfs scans.
+  - name: Cilium and Hubble
+    category: eBPF networking and flow observability for Kubernetes
+    strengths: [Flow logs with identity, L7 visibility via proxy]
+    weaknesses: [Cluster-scoped, not endpoint-scoped]
+    status: established
+    lesson: Identity-annotated flow records are the right output primitive.
+  - name: Arkime
+    category: full packet capture and indexing
+    weaknesses: [Requires heavy storage and a search backend, conflicts with privacy-preserving goals]
+    status: established
+    lesson: Confirms the non-goal of full capture.
+  - name: ntopng
+    category: traffic monitoring
+    strengths: [nDPI protocol classification, flow-level dashboards]
+    status: established
+    lesson: Protocol classification by heuristics must be labeled inferred, never observed.
+  - name: RIPE Atlas
+    category: distributed active measurement
+    lesson: External vantage points are the only way to measure paths into the endpoint; not used by default because it discloses endpoint interest to a third party.
+    status: established
+  - name: MTR and traceroute
+    category: path measurement
+    method: TTL-limited probes eliciting ICMP time exceeded.
+    known_limitations: [Load balancers make classic traceroute report false links; Paris traceroute (Augustin et al., IMC 2006) fixes the flow identifier per probe set; nonresponsive hops; ICMP rate limiting; reverse path unknown; MPLS tunnels hide hops unless RFC 4950 extensions are returned]
+    status: established
+    lesson: Probe with a fixed flow identifier matching the flow under analysis and label results per probe tuple.
+  - name: OpenSSL
+    category: TLS library and tooling
+    lesson: Used as a reference implementation for validation behavior. The engine uses rustls and webpki-family verification for its own active validation, to avoid C parsing in the engine process.
+    status: established
+  - name: Bettercap
+    category: authorized interception framework
+    use_in_this_project: Lab-only reference adversary for generating ARP spoofing, DHCP spoofing, and DNS spoofing conditions in isolated namespaces. Never a dependency of the engine.
+    status: established
+  - name: VPN and DNS leak test sites
+    method: Endpoint resolves a unique subdomain; authoritative server records which resolvers queried it; web page reports the public IP seen.
+    weaknesses: [Point-in-time, single application context, discloses to a third party, no failure-mode analysis]
+    status: established
+    lesson: The engine reasons over local routing and resolver configuration to produce counterexamples for all flows and failure states, and offers the external test only as authorized active validation.
+standards:
+  rfc:
+    - {id: RFC 826, topic: ARP}
+    - {id: RFC 4861, topic: IPv6 Neighbor Discovery}
+    - {id: RFC 4862, topic: IPv6 SLAAC}
+    - {id: RFC 3971, topic: SEND}
+    - {id: RFC 6105, topic: IPv6 RA Guard}
+    - {id: RFC 8106, topic: IPv6 RA DNS options}
+    - {id: RFC 2131, topic: DHCPv4}
+    - {id: RFC 8415, topic: DHCPv6}
+    - {id: RFC 792, topic: ICMP including redirect}
+    - {id: RFC 4443, topic: ICMPv6}
+    - {id: RFC 1035, topic: DNS}
+    - {id: RFC 4033, topic: DNSSEC introduction}
+    - {id: RFC 4034, topic: DNSSEC records}
+    - {id: RFC 4035, topic: DNSSEC protocol}
+    - {id: RFC 7858, topic: DNS over TLS}
+    - {id: RFC 8484, topic: DNS over HTTPS}
+    - {id: RFC 9250, topic: DNS over QUIC}
+    - {id: RFC 9156, topic: QNAME minimisation}
+    - {id: RFC 9460, topic: SVCB and HTTPS resource records}
+    - {id: RFC 5246, topic: TLS 1.2}
+    - {id: RFC 8446, topic: TLS 1.3}
+    - {id: RFC 5280, topic: X.509 PKIX profile}
+    - {id: RFC 9525, topic: Service identity verification in TLS}
+    - {id: RFC 6962, topic: Certificate Transparency}
+    - {id: RFC 9162, topic: Certificate Transparency 2.0}
+    - {id: RFC 6797, topic: HSTS}
+    - {id: RFC 9000, topic: QUIC transport}
+    - {id: RFC 9001, topic: QUIC TLS}
+    - {id: RFC 9114, topic: HTTP/3}
+    - {id: RFC 9113, topic: HTTP/2}
+    - {id: RFC 4301, topic: IPsec architecture}
+    - {id: RFC 7296, topic: IKEv2}
+    - {id: RFC 4950, topic: ICMP extensions for MPLS}
+    - {id: RFC 6598, topic: Shared address space for CGN}
+    - {id: RFC 8908, topic: Captive portal API}
+  in_progress_or_uncertain:
+    - {topic: TLS Encrypted Client Hello, reference: draft-ietf-tls-esni, status: verify_before_reliance, note: Check publication status and deployed versions.}
+  ieee_and_industry:
+    - {id: IEEE 802.11, topic: WLAN including 802.11w management frame protection merged into the base standard}
+    - {id: IEEE 802.1X, topic: Port-based network access control}
+    - {id: Wi-Fi Alliance WPA3, topic: SAE and mandatory PMF, status: verify_before_reliance}
+  nist:
+    - {id: SP 800-52 Rev. 2, topic: TLS implementation guidelines}
+    - {id: SP 800-81 Rev. 2, topic: Secure DNS deployment, status: verify_before_reliance}
+    - {id: SP 800-77 Rev. 1, topic: IPsec VPNs}
+    - {id: SP 800-94, topic: Intrusion detection and prevention systems}
+    - {id: SP 800-207, topic: Zero trust architecture}
+    - {id: SP 800-218, topic: Secure Software Development Framework}
+    - {id: SP 800-92, topic: Log management}
+  mitre_attack:
+    status: verify_before_reliance
+    note: Technique identifiers are stable but subtechnique structure changes between ATT&CK versions; pin the ATT&CK version in detections.yaml when M3 begins.
+    techniques:
+    - {id: T1557, name: Adversary-in-the-Middle}
+    - {id: T1557.001, name: LLMNR/NBT-NS Poisoning and SMB Relay}
+    - {id: T1557.002, name: ARP Cache Poisoning}
+    - {id: T1557.003, name: DHCP Spoofing}
+    - {id: T1040, name: Network Sniffing}
+    - {id: T1553.004, name: Install Root Certificate}
+    - {id: T1565.002, name: Transmitted Data Manipulation}
+    - {id: T1562.004, name: Disable or Modify System Firewall}
+    - {id: T1071.004, name: Application Layer Protocol DNS}
+    - {id: T1572, name: Protocol Tunneling}
+    - {id: T1090, name: Proxy}
+    - {id: T1041, name: Exfiltration Over C2 Channel}
+    - {id: T1048, name: Exfiltration Over Alternative Protocol}
+    - {id: T1046, name: Network Service Discovery}
+    - {id: T1133, name: External Remote Services}
+    - {id: T1205, name: Traffic Signaling}
+literature:
+  - {ref: Bryant 1986, title: Graph-Based Algorithms for Boolean Function Manipulation, use: BDD foundation}
+  - {ref: Mai et al. SIGCOMM 2011, title: Debugging the Data Plane with Anteater, use: SAT-based data-plane checking baseline}
+  - {ref: Fogel et al. NSDI 2015, title: A General Approach to Network Configuration Analysis, use: Batfish design}
+  - {ref: Horn et al. NSDI 2017, title: Delta-net, use: incremental verification of rule updates}
+  - {ref: Augustin et al. IMC 2006, title: Avoiding traceroute anomalies with Paris traceroute, use: path measurement methodology}
+  - {ref: Donenfeld NDSS 2017, title: WireGuard, use: tunnel exposure model}
+verified_findings_vs_decisions:
+  research_findings: All entries under systems, standards, literature with status established.
+  engineering_decisions: All entries named lesson, and every ADR in spec/decisions.

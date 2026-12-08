@@ -1,0 +1,18 @@
+id: ADR-0007
+title: Dedicated declarative policy language with canonical JSON IR and a hand-written parser
+status: accepted
+date: 2026-12-08
+context: Policies must be human-authored, statically analyzable, and tool-generated.
+decision: A total, typed DSL per spec/policy.ebnf, lowered to a JSON IR that is the storage and interchange format. Parser is hand-written recursive descent.
+justification: [Domain types such as prefixes, resolvers, and tunnels make type errors catchable at compile time, totality guarantees bounded evaluation, a JSON IR serves tools without a second grammar, hand-written parsers give precise diagnostics and are straightforward to fuzz]
+alternatives:
+  - {option: YAML or TOML only, rejected_because: weak typing, no natural syntax for flow selectors, error spans are poor}
+  - {option: Rego or CEL, rejected_because: general-purpose expression semantics hinder header-space compilation and bring large runtimes}
+  - {option: pest, rejected_because: PEG error messages and recovery are weaker than a hand-written parser for user-facing diagnostics}
+  - {option: LALRPOP, rejected_because: build-time code generation and conflict debugging for a small grammar}
+security: Total language bounds evaluation; imports are local only.
+performance: Linear evaluation.
+maintenance: Grammar changes require EBNF update, parser update, and fuzz corpus update together.
+licensing: No dependency.
+tradeoffs: Users learn a new language.
+reconsider_when: Expressiveness requests require quantification or recursion.

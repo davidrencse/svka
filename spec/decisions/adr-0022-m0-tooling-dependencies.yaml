@@ -1,0 +1,14 @@
+id: ADR-0022
+title: Dependencies for the data model crate and the verification tool
+status: accepted
+date: 2026-12-08
+context: M0 needs canonical types with stable identifiers, schema conformance tests, YAML parsing of specifications, and evidence bundles.
+decisions:
+  - {crate: serde, version: "1.0.229", used_by: [svka-model, xtask], reason: serialization}
+  - {crate: serde_json, version: "1.0.157", used_by: [svka-model, xtask], reason: JSON outputs and open object payloads}
+  - {crate: blake3, version: "1.8.9", used_by: [svka-model, xtask], reason: identifier derivation per evidence-model finding_id and output digests}
+  - {crate: yaml-rust2, version: "0.13.2", used_by: [xtask], reason: YAML 1.2 parsing of specifications, alternatives: [saphyr, serde_yaml which is no longer maintained]}
+  - {crate: jsonschema, version: "0.65.0", used_by: [svka-model tests, xtask], features: default features disabled so no network or file resolution, reason: validation against spec/schemas/core.schema.json}
+security: No dependency performs network access with the selected features. jsonschema is a test and tooling dependency only and is not linked into engine binaries.
+licensing: MIT, Apache-2.0, or CC0-1.0 options; checked by cargo-deny.
+reconsider_when: A crate becomes unmaintained or a vulnerability advisory is published.

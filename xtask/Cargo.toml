@@ -1,0 +1,18 @@
+[package]
+name = "xtask"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+svka-model.workspace = true
+serde_json.workspace = true
+blake3.workspace = true
+yaml-rust2.workspace = true
+jsonschema.workspace = true
+
+[lints]
+workspace = true

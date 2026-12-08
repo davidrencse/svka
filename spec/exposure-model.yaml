@@ -1,0 +1,103 @@
+id: exposure-model
+version: 0.1.0
+formalism:
+  path: A flow's path P is an ordered sequence of positions p_0 (the endpoint process) through p_n (the destination service), each position bound to an entity or an unknown_segment.
+  layers: The flow carries an ordered stack of protection layers L_1 to L_k. Each layer L has endpoints start(L) and end(L) on P, a protocol, a set of protected attributes prot(L), and a set of key holders keys(L).
+  readability: An entity e at position p can read attribute x of the flow iff for every layer L with x in prot(L), either p is not strictly between start(L) and end(L), or e is in keys(L).
+  modification: An entity at position p has capability c over attribute x when it can read the containing header or payload under the readability rule and no integrity protection covers x at p, or when c is drop or delay, which every on-path position has.
+  side_positions: Entities not on P that can still observe, such as other stations on a shared link, are modeled as positions attached to a segment with the readability of that segment.
+  unknown: Positions bound to unknown_segment produce exposure entries with observer unknown and readable set computed from layer coverage at that position.
+attributes:
+  - {id: src_ip_inner, name: Source IP before encapsulation}
+  - {id: src_ip_outer, name: Source IP as transmitted on the link}
+  - {id: dst_ip, name: Destination IP}
+  - {id: mac_src, name: Endpoint MAC address}
+  - {id: dns_qname, name: DNS query name}
+  - {id: dns_answer, name: DNS answer data}
+  - {id: transport_protocol, name: Transport protocol}
+  - {id: dst_port, name: Destination port}
+  - {id: tls_version_offered, name: TLS versions offered}
+  - {id: sni, name: Server Name Indication}
+  - {id: alpn, name: ALPN values}
+  - {id: server_certificate, name: Server certificate chain}
+  - {id: packet_sizes, name: Packet sizes}
+  - {id: timing, name: Packet timing}
+  - {id: flow_frequency, name: Connection frequency and pattern}
+  - {id: http_request_line, name: HTTP method, path, host}
+  - {id: http_headers, name: HTTP headers including cookies}
+  - {id: payload, name: Application payload}
+  - {id: credentials, name: Authentication material}
+layer_catalog:
+  - protocol: tls12
+    protects: [http_request_line, http_headers, payload, credentials]
+    exposes: [sni, alpn, tls_version_offered, server_certificate, packet_sizes, timing]
+  - protocol: tls13
+    protects: [http_request_line, http_headers, payload, credentials, server_certificate]
+    exposes: [sni, alpn, tls_version_offered, packet_sizes, timing]
+  - protocol: tls13_ech
+    protects: [http_request_line, http_headers, payload, credentials, server_certificate, sni, alpn]
+    exposes: [packet_sizes, timing, public_name_of_ech_config]
+    note: ECH protection applies only when the ECH extension is observed and the server accepted it; acceptance is not passively observable, so protection of sni is classed inferred.
+  - protocol: quic_v1
+    protects: [http_request_line, http_headers, payload, credentials, server_certificate]
+    exposes: [sni, alpn, tls_version_offered, packet_sizes, timing]
+    note: Initial packets are protected with keys derivable from public values; the ClientHello is readable by any on-path observer.
+  - protocol: dot
+    protects: [dns_qname, dns_answer]
+    exposes: [sni, packet_sizes, timing]
+  - protocol: doh
+    protects: [dns_qname, dns_answer]
+    exposes: [sni, packet_sizes, timing]
+  - protocol: doq
+    protects: [dns_qname, dns_answer]
+    exposes: [sni, packet_sizes, timing]
+  - protocol: wireguard
+    protects: [src_ip_inner, dst_ip, transport_protocol, dst_port, sni, alpn, tls_version_offered, server_certificate, dns_qname, dns_answer, http_request_line, http_headers, payload, credentials]
+    exposes_outer: [src_ip_outer, tunnel_peer_ip, tunnel_udp_port, packet_sizes, timing]
+  - protocol: openvpn
+    protects_ref: wireguard
+    exposes_outer: [src_ip_outer, tunnel_peer_ip, tunnel_port, tunnel_transport, packet_sizes, timing, openvpn_opcode]
+  - protocol: ipsec_esp_tunnel
+    protects_ref: wireguard
+    exposes_outer: [src_ip_outer, tunnel_peer_ip, spi, packet_sizes, timing]
+  - protocol: plaintext
+    protects: []
+  - protocol: dns_plain
+    protects: []
+    exposes: [dns_qname, dns_answer]
+observer_classes:
+  - {id: O-LOCAL-ROOT, position: endpoint, readable: all, note: Root and kernel on the endpoint can read everything before encryption; included for completeness and excluded from default reports unless policy requests.}
+  - {id: O-LOCAL-USER, position: endpoint, readable: depends on OS isolation; modeled as sockets of same uid only}
+  - {id: O-LINK, position: first segment, includes: [access_point, link_peer on shared broadcast domains, switch]}
+  - {id: O-GATEWAY, position: first hop router}
+  - {id: O-ACCESS-NETWORK, position: segments between gateway and first transit AS, includes: [isp, carrier grade nat]}
+  - {id: O-TRANSIT, position: inferred upstream ASes}
+  - {id: O-TUNNEL-EXIT, position: tunnel endpoint and segments after it}
+  - {id: O-PROXY, position: proxy entity}
+  - {id: O-RESOLVER, position: resolver for the flow's name resolution dependency}
+  - {id: O-TLS-TERMINATOR, position: entity holding TLS keys, which is the destination unless a terminates_tls edge says otherwise}
+  - {id: O-DESTINATION, position: p_n}
+  - {id: O-UNKNOWN, position: unknown_segment}
+decrypt_later_risk:
+  purpose: Answer whether recorded copies of a flow could be read by an observer now or in the future.
+  classes:
+    - {class: plaintext, meaning: Readable by every on-path observer now}
+    - {class: weak, meaning: Uses a protocol version, cipher, or key exchange considered broken or deprecated, such as SSL, TLS 1.0, TLS 1.1, RC4, export ciphers, or static RSA key exchange without forward secrecy}
+    - {class: classical, meaning: Strong today with forward secrecy, but the key exchange is not quantum-resistant, so traffic recorded now could be decrypted by a future cryptographically relevant quantum computer}
+    - {class: post_quantum_hybrid, meaning: Key exchange combines a classical and a post-quantum algorithm, for example X25519 with ML-KEM-768}
+    - {class: unknown, meaning: Handshake not observed, for example Npcap absent or capture started after the handshake}
+  evidence:
+    tls13_and_quic: The group selected by the server is visible in the ServerHello key_share extension, which is not encrypted; QUIC ServerHello is readable after Initial key derivation.
+    tls12: Cipher suite in ServerHello determines forward secrecy; key exchange group from ServerKeyExchange.
+    wireguard: Classical unless a preshared key is configured, which the WireGuard design describes as a post-quantum resistance measure; preshared key presence is read from local tunnel configuration when accessible.
+    status: Codepoints for hybrid groups must be taken from the IANA TLS Supported Groups registry at implementation time; verify_before_reliance.
+  observer_rule: The class applies to every observer whose readable set excludes the protected attributes. A plaintext flow makes all on-path observers readers now.
+matrix_contract:
+  per_flow_row_fields: [observer_entity_or_class, position, readable_attributes, inferable_attributes, modification_capabilities, covering_layers, assumptions, basis_evidence_class, unknown_attributes]
+  rules:
+    - Every row is a potential_exposure assertion.
+    - The matrix includes the name-resolution dependency path as separate rows marked dependency resolution.
+    - If any position is unknown_segment the matrix includes an O-UNKNOWN row.
+    - Every row includes the flow's decrypt_later_risk class.
+    - inferable_attributes lists attributes derivable from readable ones by declared inference rules, for example dst_ip to likely service via public reverse mapping, always classed inferred.
+diagram_ref: diagrams/traffic-exposure-model.mmd
