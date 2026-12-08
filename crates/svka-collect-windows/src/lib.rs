@@ -17,8 +17,9 @@ pub use config::{
 };
 pub use types::{
     Adapter, BootIdentity, Family, HostSnapshot, ImagePathSource, InterfaceMetric, KernelRoute,
-    Neighbor, NeighborState, ProcessAccess, ProcessRecord, Route, TableFailure, TcpEndpoint,
-    TcpState, UdpEndpoint, UnicastAddress, dos_path_from_device, format_physical_address,
+    Neighbor, NeighborState, PATH_VARIABLES, ProcessAccess, ProcessRecord, Route, TableFailure,
+    TcpEndpoint, TcpState, UdpEndpoint, UnicastAddress, dos_path_from_device,
+    expand_path_variables, format_physical_address,
 };
 
 pub const COLLECTOR_ID: &str = "C-WIN-IPHLP";

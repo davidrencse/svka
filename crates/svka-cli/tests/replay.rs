@@ -111,6 +111,7 @@ fn fixture() -> HostSnapshot {
     firewall.com_rule_count = Some(2);
     HostSnapshot {
         collector_version: "fixture".to_owned(),
+        path_variables: [("SystemRoot".to_owned(), r"C:\Windows".to_owned())].into(),
         boot: BootIdentity {
             boot_id_source: "fixture".to_owned(),
             boot_id_material: "fixture-boot".to_owned(),

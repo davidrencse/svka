@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::net::IpAddr;
 
@@ -266,7 +267,49 @@ pub struct HostSnapshot {
     pub processes: Vec<ProcessRecord>,
     pub failures: Vec<TableFailure>,
     pub configuration: Configuration,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub path_variables: BTreeMap<String, String>,
     pub elapsed_ms: u64,
+}
+
+pub const PATH_VARIABLES: [&str; 11] = [
+    "SystemRoot",
+    "windir",
+    "SystemDrive",
+    "ProgramFiles",
+    "ProgramFiles(x86)",
+    "ProgramW6432",
+    "ProgramData",
+    "ALLUSERSPROFILE",
+    "CommonProgramFiles",
+    "CommonProgramFiles(x86)",
+    "CommonProgramW6432",
+];
+
+#[must_use]
+pub fn expand_path_variables(value: &str, variables: &BTreeMap<String, String>) -> String {
+    let mut output = String::new();
+    let mut rest = value;
+    while let Some(start) = rest.find('%') {
+        let after = &rest[start + 1..];
+        let Some(end) = after.find('%') else {
+            break;
+        };
+        let name = &after[..end];
+        match variables
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+        {
+            Some((_, expansion)) => {
+                output.push_str(&rest[..start]);
+                output.push_str(expansion);
+            }
+            None => output.push_str(&rest[..start + end + 2]),
+        }
+        rest = &after[end + 1..];
+    }
+    output.push_str(rest);
+    output
 }
 
 #[must_use]

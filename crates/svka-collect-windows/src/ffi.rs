@@ -1053,6 +1053,14 @@ pub fn snapshot() -> HostSnapshot {
         processes,
         failures,
         configuration: crate::ffi_config::configuration(),
+        path_variables: crate::types::PATH_VARIABLES
+            .iter()
+            .filter_map(|name| {
+                std::env::var(name)
+                    .ok()
+                    .map(|value| ((*name).to_owned(), value))
+            })
+            .collect(),
         elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
     }
 }

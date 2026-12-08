@@ -7,6 +7,7 @@ use svka_analyze::surface::{
 };
 use svka_collect_windows::{
     FirewallAction, FirewallProfileKind, HostSnapshot, ProcessRecord, RuleDirection, TcpState,
+    expand_path_variables,
 };
 
 pub struct ListenerExposure {
@@ -14,28 +15,6 @@ pub struct ListenerExposure {
     pub listener: Listener,
     pub pid: u32,
     pub verdicts: Vec<(String, Reachability)>,
-}
-
-fn expand_environment(value: &str) -> String {
-    let mut output = String::new();
-    let mut rest = value;
-    while let Some(start) = rest.find('%') {
-        let after = &rest[start + 1..];
-        let Some(end) = after.find('%') else {
-            break;
-        };
-        let name = &after[..end];
-        match std::env::vars().find(|(key, _)| key.eq_ignore_ascii_case(name)) {
-            Some((_, expansion)) => {
-                output.push_str(&rest[..start]);
-                output.push_str(&expansion);
-            }
-            None => output.push_str(&rest[..start + end + 2]),
-        }
-        rest = &after[end + 1..];
-    }
-    output.push_str(rest);
-    output
 }
 
 fn inbound_rules(snapshot: &HostSnapshot) -> Vec<InboundRule> {
@@ -69,7 +48,7 @@ fn inbound_rules(snapshot: &HostSnapshot) -> Vec<InboundRule> {
                 },
                 interface_types: rule.interface_types.clone(),
                 interfaces: rule.interfaces.clone(),
-                application: expand_environment(&rule.application),
+                application: expand_path_variables(&rule.application, &snapshot.path_variables),
                 service: rule.service.clone(),
                 app_package: rule.app_package.clone(),
                 package_family: rule.package_family.clone(),
@@ -299,18 +278,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn expands_known_variables_and_keeps_unknown_ones() {
-        let root = std::env::var("SystemRoot").unwrap_or_default();
-        if !root.is_empty() {
-            assert_eq!(
-                expand_environment(r"%SystemRoot%\system32\svchost.exe"),
-                format!(r"{root}\system32\svchost.exe")
-            );
-        }
+    fn expands_recorded_variables_and_keeps_unknown_ones() {
+        let variables: std::collections::BTreeMap<String, String> =
+            [("SystemRoot".to_owned(), r"C:\Windows".to_owned())].into();
         assert_eq!(
-            expand_environment(r"%SVKA_NOT_SET_9%\a.exe"),
-            r"%SVKA_NOT_SET_9%\a.exe"
+            expand_path_variables(r"%systemroot%\system32\svchost.exe", &variables),
+            r"C:\Windows\system32\svchost.exe"
         );
-        assert_eq!(expand_environment(r"C:\plain.exe"), r"C:\plain.exe");
+        assert_eq!(
+            expand_path_variables(r"%ProgramFiles%\a.exe", &variables),
+            r"%ProgramFiles%\a.exe"
+        );
+        assert_eq!(
+            expand_path_variables(r"C:\plain.exe", &variables),
+            r"C:\plain.exe"
+        );
     }
 }
