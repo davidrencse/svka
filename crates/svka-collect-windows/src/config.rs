@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::wfp::WfpState;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FirewallProfileKind {
@@ -257,6 +259,8 @@ pub struct FirewallState {
     #[serde(default)]
     pub interface_profiles: Vec<InterfaceProfile>,
     pub rules: Vec<FirewallRule>,
+    #[serde(default, skip_serializing_if = "WfpState::is_not_collected")]
+    pub wfp: WfpState,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub errors: Vec<String>,
 }

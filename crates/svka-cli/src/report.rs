@@ -263,6 +263,7 @@ pub fn health_json(snapshot: &HostSnapshot, normalization: &NormalizationReport)
             "service_rules": firewall.com_rule_count,
             "interface_profiles": firewall.interface_profiles.len(),
             "errors": firewall.errors,
+            "filtering_platform": firewall.wfp,
             "rules_with_unmodeled_fields": firewall.rules.iter().filter(|rule| !rule.unmodeled_fields.is_empty()).count(),
         },
         "hosts_error": snapshot.configuration.hosts.error,
@@ -309,6 +310,7 @@ pub fn health(snapshot: &HostSnapshot, normalization: &NormalizationReport) -> S
     for error in &firewall.errors {
         let _ = writeln!(output, "firewall error: {error}");
     }
+    output.push_str(&render::wfp(&firewall.wfp));
     if normalization.is_clean() {
         output.push_str(
             "validation: every record passed
@@ -319,7 +321,7 @@ pub fn health(snapshot: &HostSnapshot, normalization: &NormalizationReport) -> S
     if let Some(error) = &snapshot.configuration.hosts.error {
         let _ = writeln!(output, "hosts file error: {error}");
     }
-    output.push_str("not collected in this version: live change events, packet capture, Wi-Fi details, certificate stores, filtering platform filters\n");
+    output.push_str("not collected in this version: live change events, packet capture, Wi-Fi details, certificate stores\n");
     output.push_str(&render::limitations(snapshot));
     output
 }

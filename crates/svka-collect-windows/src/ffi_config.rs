@@ -210,6 +210,7 @@ fn firewall() -> FirewallState {
         ));
     }
     state.rules = rules;
+    state.wfp = crate::ffi_wfp::state();
     state
 }
 

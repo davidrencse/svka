@@ -1,5 +1,6 @@
 mod config;
 mod types;
+mod wfp;
 
 #[cfg(windows)]
 #[allow(unsafe_code)]
@@ -8,6 +9,10 @@ mod ffi;
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod ffi_config;
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+mod ffi_wfp;
 
 pub use config::{
     Configuration, DohInterfaceServer, DohKnownServer, FirewallAction, FirewallProfile,
@@ -20,6 +25,10 @@ pub use types::{
     Neighbor, NeighborState, PATH_VARIABLES, ProcessAccess, ProcessRecord, Route, TableFailure,
     TcpEndpoint, TcpState, UdpEndpoint, UnicastAddress, dos_path_from_device,
     expand_path_variables, format_physical_address,
+};
+pub use wfp::{
+    DOCUMENTED_WINDOWS_WFP_PROVIDERS, WfpFilterRecord, WfpInventory, WfpProvider,
+    WfpProviderRecord, WfpState, wfp_inventory,
 };
 
 pub const COLLECTOR_ID: &str = "C-WIN-IPHLP";
@@ -49,6 +58,16 @@ pub fn best_route(destination: &std::net::IpAddr) -> Result<KernelRoute, u32> {
 #[cfg(not(windows))]
 pub fn best_route(_destination: &std::net::IpAddr) -> Result<KernelRoute, u32> {
     Err(50)
+}
+
+#[cfg(windows)]
+pub fn wfp_filter_records() -> Result<Vec<WfpFilterRecord>, (String, u32)> {
+    ffi_wfp::filter_records().map_err(|error| (error.stage.to_owned(), error.code))
+}
+
+#[cfg(not(windows))]
+pub fn wfp_filter_records() -> Result<Vec<WfpFilterRecord>, (String, u32)> {
+    Err(("platform".to_owned(), 50))
 }
 
 #[cfg(windows)]

@@ -7,6 +7,7 @@ use crate::exposure;
 use svka_analyze::surface::Reachability;
 use svka_collect_windows::{
     Family, FirewallAction, HostSnapshot, ProcessAccess, ProcessRecord, RuleDirection, TcpState,
+    WfpState,
 };
 
 pub fn table(headers: &[&str], rows: &[Vec<String>]) -> String {
@@ -333,6 +334,63 @@ pub fn firewall(snapshot: &HostSnapshot) -> String {
     );
     for error in &state.errors {
         let _ = writeln!(output, "visibility: firewall {error}");
+    }
+    output.push_str(&wfp(&state.wfp));
+    output
+}
+
+#[must_use]
+pub fn wfp(state: &WfpState) -> String {
+    let mut output = String::new();
+    match state {
+        WfpState::NotCollected => {
+            let _ = writeln!(output, "filtering platform: not recorded in this snapshot");
+        }
+        WfpState::NeedsElevation => {
+            let _ = writeln!(
+                output,
+                "visibility: filtering platform filters need administrator rights, so filters added by other software such as VPN clients and security products are not known"
+            );
+        }
+        WfpState::Failed { stage, code } => {
+            let _ = writeln!(
+                output,
+                "visibility: filtering platform {stage} failed with Windows error {code}"
+            );
+        }
+        WfpState::Collected(inventory) => {
+            let other = inventory.other_provider_filters();
+            let documented = inventory
+                .filters
+                .saturating_sub(inventory.unattributed_filters)
+                .saturating_sub(other);
+            let _ = writeln!(
+                output,
+                "filtering platform: {} filters, {documented} from documented Windows providers, {} without a provider, {other} from other providers",
+                inventory.filters, inventory.unattributed_filters
+            );
+            for provider in inventory
+                .other_providers()
+                .filter(|provider| provider.filters > 0)
+            {
+                let name = if provider.name.is_empty() {
+                    provider.key.as_str()
+                } else {
+                    provider.name.as_str()
+                };
+                let _ = writeln!(
+                    output,
+                    "  provider {name} {{{}}}: {} filters",
+                    provider.key, provider.filters
+                );
+            }
+            if other > 0 || inventory.unattributed_filters > 0 {
+                let _ = writeln!(
+                    output,
+                    "  svka models Windows Defender Firewall rules only; filters from other providers and filters without a provider are outside its verdicts"
+                );
+            }
+        }
     }
     output
 }

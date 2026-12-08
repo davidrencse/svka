@@ -362,6 +362,59 @@ fn health_and_inspect_run_on_a_replayed_snapshot() {
 }
 
 #[test]
+fn filtering_platform_inventory_and_its_absence_are_reported() {
+    let workspace = Workspace::new("wfp");
+    let mut collected = fixture();
+    collected.configuration.firewall.wfp =
+        svka_collect_windows::WfpState::Collected(svka_collect_windows::wfp_inventory(
+            &[
+                svka_collect_windows::WfpFilterRecord {
+                    key: "f1".to_owned(),
+                    provider: Some("decc16ca-3f33-4346-be1e-8fb4ae0f3d62".to_owned()),
+                },
+                svka_collect_windows::WfpFilterRecord {
+                    key: "f2".to_owned(),
+                    provider: Some("0aa1b2c3-0000-4000-8000-000000000001".to_owned()),
+                },
+                svka_collect_windows::WfpFilterRecord {
+                    key: "f3".to_owned(),
+                    provider: None,
+                },
+            ],
+            &[svka_collect_windows::WfpProviderRecord {
+                key: "0aa1b2c3-0000-4000-8000-000000000001".to_owned(),
+                name: "Example VPN".to_owned(),
+                service: String::new(),
+            }],
+        ));
+    let file = workspace.write("collected.json", &collected);
+    let (ok, firewall) = svka(&["firewall", "--from", text(&file)]);
+    assert!(ok);
+    assert!(
+        firewall.contains("filtering platform: 3 filters, 1 from documented Windows providers, 1 without a provider, 1 from other providers"),
+        "{firewall}"
+    );
+    assert!(firewall.contains("provider Example VPN"), "{firewall}");
+    assert!(firewall.contains("outside its verdicts"), "{firewall}");
+    let mut limited = fixture();
+    limited.configuration.firewall.wfp = svka_collect_windows::WfpState::NeedsElevation;
+    let file = workspace.write("limited.json", &limited);
+    let (ok, health) = svka(&["health", "--from", text(&file)]);
+    assert!(ok);
+    assert!(
+        health.contains("filtering platform filters need administrator rights"),
+        "{health}"
+    );
+    let (ok, json) = svka(&["health", "--json", "--from", text(&file)]);
+    assert!(ok);
+    let value: Value = serde_json::from_str(&json).expect("health json");
+    assert_eq!(
+        value["firewall"]["filtering_platform"]["status"],
+        "needs_elevation"
+    );
+}
+
+#[test]
 fn bad_input_is_rejected_with_usage_errors() {
     assert!(!svka(&["nonsense"]).0);
     assert!(!svka(&["explain"]).0);
