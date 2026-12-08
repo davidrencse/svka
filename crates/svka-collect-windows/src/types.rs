@@ -236,7 +236,7 @@ pub struct KernelRoute {
     pub source_address: Option<IpAddr>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BootIdentity {
     pub boot_id_source: String,
@@ -252,7 +252,7 @@ pub struct TableFailure {
     pub error_code: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HostSnapshot {
     pub collector_version: String,

@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use svka_collect_windows::HostSnapshot;
+use svka_normalize::NormalizationReport;
 
 const USAGE: &str =
     "usage: svka <command> [arguments] [--json] [--from SNAPSHOT.json] [--baseline BASELINE.json]
@@ -196,12 +197,19 @@ fn main() -> ExitCode {
             return ExitCode::from(66);
         }
     };
-    run(&arguments, &snapshot)
+    let (snapshot, normalization) = svka_normalize::normalize(snapshot);
+    run(&arguments, &snapshot, &normalization)
 }
 
-fn run(arguments: &Arguments, snapshot: &HostSnapshot) -> ExitCode {
+fn run(
+    arguments: &Arguments,
+    snapshot: &HostSnapshot,
+    normalization: &NormalizationReport,
+) -> ExitCode {
     match arguments.command.as_str() {
-        "findings" | "replay" | "explain" | "inspect" => analyze(arguments, snapshot),
+        "findings" | "replay" | "explain" | "inspect" => {
+            analyze(arguments, snapshot, normalization)
+        }
         "baseline" => baseline_command(arguments, snapshot),
         "path" => {
             let destination = arguments
@@ -220,9 +228,9 @@ fn run(arguments: &Arguments, snapshot: &HostSnapshot) -> ExitCode {
         }
         "health" => {
             if arguments.json {
-                emit_json(&report::health_json(snapshot))
+                emit_json(&report::health_json(snapshot, normalization))
             } else {
-                print!("{}", report::health(snapshot));
+                print!("{}", report::health(snapshot, normalization));
                 ExitCode::SUCCESS
             }
         }
@@ -249,8 +257,12 @@ fn run(arguments: &Arguments, snapshot: &HostSnapshot) -> ExitCode {
     }
 }
 
-fn analyze(arguments: &Arguments, snapshot: &HostSnapshot) -> ExitCode {
-    let report = findings::build(snapshot, load_baseline(arguments));
+fn analyze(
+    arguments: &Arguments,
+    snapshot: &HostSnapshot,
+    normalization: &NormalizationReport,
+) -> ExitCode {
+    let report = findings::build(snapshot, load_baseline(arguments), normalization.clone());
     match arguments.command.as_str() {
         "explain" => {
             let wanted = arguments.positional.first().map_or("", String::as_str);

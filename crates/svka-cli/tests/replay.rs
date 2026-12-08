@@ -413,3 +413,49 @@ fn path_is_computed_from_a_replayed_snapshot_without_the_kernel() {
     assert!(local.contains("directly on the link"), "{local}");
     assert!(!svka(&["path", "not-an-address", "--from", text(&file)]).0);
 }
+
+#[test]
+fn malformed_records_in_a_replayed_snapshot_are_rejected_and_reported() {
+    let workspace = Workspace::new("normalize");
+    let mut snapshot = fixture();
+    snapshot.tcp.push(listen("0.0.0.0", 0, 100));
+    snapshot
+        .configuration
+        .firewall
+        .rules
+        .push(parse_firewall_rule(
+            "{rule-garbled}",
+            RuleStore::Local,
+            "v2.33|Action=Block|Active=TRUE|Dir=In|Protocol=six|LPort=22|Name=garbled|",
+        ));
+    let file = workspace.write("snapshot.json", &snapshot);
+    let baseline = workspace.0.join("baseline.json");
+    let report = findings_json(&file, &baseline);
+    let rejections = report["normalization"]["rejections"]
+        .as_array()
+        .expect("rejections");
+    assert!(
+        rejections
+            .iter()
+            .any(|item| item["table"] == "tcp" && item["code"] == "port_zero"),
+        "{rejections:?}"
+    );
+    assert!(
+        rejections
+            .iter()
+            .any(|item| item["table"] == "firewall_rules" && item["action"] == "marked_unmodeled"),
+        "{rejections:?}"
+    );
+    let ssh = by_detection(&report, "D-SURF-01")
+        .into_iter()
+        .find(|finding| {
+            finding["explanation"]
+                .as_str()
+                .is_some_and(|text| text.contains(":22"))
+        })
+        .expect("ssh finding");
+    assert_eq!(ssh["evidence_class"], "unknown", "{ssh:#}");
+    let (ok, health) = svka(&["health", "--from", text(&file)]);
+    assert!(ok);
+    assert!(health.contains("R-PORT"), "{health}");
+}

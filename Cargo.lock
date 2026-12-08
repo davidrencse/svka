@@ -663,6 +663,7 @@ dependencies = [
  "svka-analyze",
  "svka-collect-windows",
  "svka-model",
+ "svka-normalize",
 ]
 
 [[package]]
@@ -684,6 +685,14 @@ dependencies = [
  "jsonschema",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "svka-normalize"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "svka-collect-windows",
 ]
 
 [[package]]

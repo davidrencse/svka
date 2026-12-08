@@ -4,6 +4,7 @@ use std::fmt::Write;
 use serde_json::{Value, json};
 use svka_collect_windows::{HostSnapshot, ImagePathSource};
 use svka_model::{Evidence, Finding, KnownLimitation, Severity};
+use svka_normalize::NormalizationReport;
 
 use crate::baseline::{self, Baseline};
 use crate::findings::{BaselineStatus, Report};
@@ -91,7 +92,24 @@ pub fn findings(report: &Report) -> String {
         }
     );
     let _ = writeln!(output, "{}", baseline_line(&report.baseline));
+    output.push_str(&normalization_lines(&report.normalization));
     output.push_str("run svka explain ID for the evidence and limitations behind a finding\n");
+    output
+}
+
+fn normalization_lines(normalization: &NormalizationReport) -> String {
+    let mut output = String::new();
+    for rejection in &normalization.rejections {
+        let _ = writeln!(
+            output,
+            "validation: {} {} records in {} {} ({})",
+            rejection.count,
+            snake(&rejection.action).replace('_', " "),
+            rejection.table,
+            rejection.code.id(),
+            snake(&rejection.code).replace('_', " ")
+        );
+    }
     output
 }
 
@@ -195,7 +213,7 @@ pub fn inspect(snapshot: &HostSnapshot, report: &Report) -> String {
 }
 
 #[must_use]
-pub fn health_json(snapshot: &HostSnapshot) -> Value {
+pub fn health_json(snapshot: &HostSnapshot, normalization: &NormalizationReport) -> Value {
     let mut access: BTreeMap<String, usize> = BTreeMap::new();
     for record in &snapshot.processes {
         *access.entry(snake(&record.access)).or_default() += 1;
@@ -230,12 +248,13 @@ pub fn health_json(snapshot: &HostSnapshot) -> Value {
             "rules_with_unmodeled_fields": firewall.rules.iter().filter(|rule| !rule.unmodeled_fields.is_empty()).count(),
         },
         "hosts_error": snapshot.configuration.hosts.error,
+        "normalization": normalization,
     })
 }
 
 #[must_use]
-pub fn health(snapshot: &HostSnapshot) -> String {
-    let value = health_json(snapshot);
+pub fn health(snapshot: &HostSnapshot, normalization: &NormalizationReport) -> String {
+    let value = health_json(snapshot, normalization);
     let mut output = String::new();
     let _ = writeln!(
         output,
@@ -272,6 +291,13 @@ pub fn health(snapshot: &HostSnapshot) -> String {
     for error in &firewall.errors {
         let _ = writeln!(output, "firewall error: {error}");
     }
+    if normalization.is_clean() {
+        output.push_str(
+            "validation: every record passed
+",
+        );
+    }
+    output.push_str(&normalization_lines(normalization));
     if let Some(error) = &snapshot.configuration.hosts.error {
         let _ = writeln!(output, "hosts file error: {error}");
     }

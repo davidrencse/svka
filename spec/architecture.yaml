@@ -182,6 +182,14 @@ components:
     responsibilities: [Validate raw events against invariants, assign sequence numbers, attach boot id and clock pairs, deduplicate dump-versus-event overlaps, convert to NormalizedEvent]
     outputs: NormalizedEvent batches and Rejection counters
     failure: Invalid events are rejected with reason codes and never repaired silently
+    rejection_codes:
+      - {id: R-FAMILY, meaning: address family differs from the declared family or between destination and next hop, action: removed}
+      - {id: R-PREFIX, meaning: prefix length exceeds the address width, action: removed}
+      - {id: R-PORT, meaning: local port zero on a socket, action: removed}
+      - {id: R-LISTEN-REMOTE, meaning: listening TCP socket carries a remote endpoint, action: removed}
+      - {id: R-DUPLICATE-KEY, meaning: a second process record with an already seen pid, action: removed and the first record kept}
+      - {id: R-RULE-FIELD, meaning: firewall rule protocol or profile outside the valid range, action: field listed as unmodeled so evaluation reports unknown instead of excluding the rule}
+    identical_rows: Identical socket rows are kept because Windows reports separate sockets that share a tuple under address reuse.
     tests: [proptest invariants, fuzz on IPC frames]
   - id: C-PARSE
     crate: svka-parse

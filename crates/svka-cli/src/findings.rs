@@ -11,6 +11,7 @@ use svka_model::{
     EvidenceId, Finding, FindingStatus, KnownLimitation, SchemaVersion, Severity, SourceClock,
     Timestamp,
 };
+use svka_normalize::NormalizationReport;
 
 use crate::baseline::{self, Baseline};
 use crate::exposure;
@@ -42,6 +43,7 @@ const PLAINTEXT_AUTHENTICATION: [(u16, &str); 7] = [
 pub struct Report {
     pub observed_at: Timestamp,
     pub baseline: BaselineStatus,
+    pub normalization: NormalizationReport,
     pub findings: Vec<Finding>,
     pub evidence: Vec<Evidence>,
 }
@@ -382,7 +384,11 @@ fn finish(draft: Draft, time: &Timestamp) -> (Finding, Evidence) {
 }
 
 #[must_use]
-pub fn build(snapshot: &HostSnapshot, previous: Result<Option<Baseline>, String>) -> Report {
+pub fn build(
+    snapshot: &HostSnapshot,
+    previous: Result<Option<Baseline>, String>,
+    normalization: NormalizationReport,
+) -> Report {
     let time = observed_at(snapshot);
     let mut drafts = surface(snapshot);
     drafts.extend(proxy(snapshot));
@@ -408,6 +414,7 @@ pub fn build(snapshot: &HostSnapshot, previous: Result<Option<Baseline>, String>
     Report {
         observed_at: time,
         baseline,
+        normalization,
         findings,
         evidence,
     }

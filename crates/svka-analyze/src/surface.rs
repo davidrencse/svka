@@ -214,7 +214,9 @@ fn port_match(spec: &[String], port: u16) -> Match {
 }
 
 fn protocol_match(protocol: i32, transport: Transport) -> Match {
-    if protocol == 256 || protocol == transport.protocol_number() {
+    if !(0..=256).contains(&protocol) {
+        Match::Unknown
+    } else if protocol == 256 || protocol == transport.protocol_number() {
         Match::Yes
     } else {
         Match::No
@@ -417,7 +419,8 @@ fn rule_match(
     local: &IpAddr,
     profile: &ProfilePolicy,
 ) -> Match {
-    if rule.profiles & profile.mask == 0 {
+    let profile_unmodeled = rule.unmodeled_fields.iter().any(|field| field == "Profile");
+    if rule.profiles & profile.mask == 0 && !profile_unmodeled {
         return Match::No;
     }
     let modeled = if rule.unmodeled_fields.is_empty() {
@@ -897,5 +900,34 @@ mod tests {
             address_item_match("10.0.0.0/255.0.255.0", &v4),
             Match::Unknown
         );
+    }
+
+    #[test]
+    fn invalid_protocol_or_profile_never_silently_excludes_a_rule() {
+        let mut garbled = rule("garbled block", RuleAction::Block, "22");
+        garbled.protocol = -1;
+        garbled.unmodeled_fields = vec!["Protocol".to_owned()];
+        let allow = rule("allow", RuleAction::Allow, "22");
+        assert!(matches!(
+            evaluate(
+                &listener(22),
+                &local_of(&listener(22)),
+                &profile(),
+                &[garbled, allow.clone()]
+            ),
+            Reachability::Unknown { .. }
+        ));
+        let mut no_profile = rule("no profile block", RuleAction::Block, "22");
+        no_profile.profiles = 0;
+        no_profile.unmodeled_fields = vec!["Profile".to_owned()];
+        assert!(matches!(
+            evaluate(
+                &listener(22),
+                &local_of(&listener(22)),
+                &profile(),
+                &[no_profile, allow]
+            ),
+            Reachability::Unknown { .. }
+        ));
     }
 }
