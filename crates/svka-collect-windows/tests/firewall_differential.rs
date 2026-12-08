@@ -23,6 +23,8 @@ $output = foreach ($rule in $rules) {
   [pscustomobject]@{
     id = $id
     profile = [int]$rule.Profile
+    primary = [string]$rule.PrimaryStatus
+    enforcement = ($rule.EnforcementStatus | ForEach-Object { [string]$_ }) -join ','
     protocol = [string]$ports[$id].Protocol
     local_port = @($ports[$id].LocalPort | ForEach-Object { [string]$_ })
     program = [string]$apps[$id].Program
@@ -123,71 +125,31 @@ fn interface_type(value: &str) -> BTreeSet<String> {
         .collect()
 }
 
-fn compare(rule: &FirewallRule, active: &Value) -> Vec<(&'static str, String)> {
+fn expand(value: &str) -> String {
+    let mut output = value.to_owned();
+    for name in [
+        "SystemRoot",
+        "windir",
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "ProgramData",
+        "SystemDrive",
+    ] {
+        if let Ok(replacement) = std::env::var(name) {
+            let pattern = format!("%{name}%");
+            while let Some(index) = output
+                .to_ascii_lowercase()
+                .find(&pattern.to_ascii_lowercase())
+            {
+                output.replace_range(index..index + pattern.len(), &replacement);
+            }
+        }
+    }
+    output
+}
+
+fn compare_scope(rule: &FirewallRule, active: &Value) -> Vec<(&'static str, String)> {
     let mut differences = Vec::new();
-    let windows_profile = profile_bits(active.get("profile").and_then(Value::as_i64).unwrap_or(0));
-    let svka_profile = i64::from(rule.profiles) & 7;
-    if windows_profile != svka_profile {
-        differences.push((
-            "profile",
-            format!("svka {svka_profile} windows {windows_profile}"),
-        ));
-    }
-    let windows_protocol = protocol(&text(active, "protocol"));
-    if windows_protocol != Some(rule.protocol) {
-        differences.push((
-            "protocol",
-            format!(
-                "svka {} windows {:?}",
-                rule.protocol,
-                text(active, "protocol")
-            ),
-        ));
-    }
-    let windows_ports = any_or(strings(active, "local_port"));
-    let svka_ports = any_or(rule.local_ports.clone());
-    if windows_ports != svka_ports {
-        differences.push((
-            "local_port",
-            format!("svka {svka_ports:?} windows {windows_ports:?}"),
-        ));
-    }
-    let windows_program = text(active, "program");
-    let windows_program = if windows_program.eq_ignore_ascii_case("any") {
-        String::new()
-    } else {
-        windows_program
-    };
-    if !windows_program.eq_ignore_ascii_case(&rule.application) {
-        differences.push((
-            "program",
-            format!("svka {:?} windows {windows_program:?}", rule.application),
-        ));
-    }
-    let windows_service = text(active, "service");
-    let windows_service = if windows_service.eq_ignore_ascii_case("any") {
-        String::new()
-    } else {
-        windows_service
-    };
-    if !windows_service.eq_ignore_ascii_case(&rule.service) {
-        differences.push((
-            "service",
-            format!("svka {:?} windows {windows_service:?}", rule.service),
-        ));
-    }
-    let windows_types = interface_type(&text(active, "interface_type"));
-    let svka_types: BTreeSet<String> = rule
-        .interface_types
-        .iter()
-        .flat_map(|item| interface_type(item))
-        .collect();
-    if windows_types != svka_types {
-        differences.push((
-            "interface_type",
-            format!("svka {svka_types:?} windows {windows_types:?}"),
-        ));
-    }
     let windows_scoped_interfaces = !any_or(strings(active, "interface_alias")).is_empty();
     if windows_scoped_interfaces == rule.interfaces.is_empty() {
         differences.push((
@@ -226,6 +188,90 @@ fn compare(rule: &FirewallRule, active: &Value) -> Vec<(&'static str, String)> {
     differences
 }
 
+fn compare(rule: &FirewallRule, active: &Value) -> Vec<(&'static str, String)> {
+    let mut differences = Vec::new();
+    let windows_profile = profile_bits(active.get("profile").and_then(Value::as_i64).unwrap_or(0));
+    let svka_profile = i64::from(rule.profiles) & 7;
+    if windows_profile != svka_profile {
+        differences.push((
+            "profile",
+            format!("svka {svka_profile} windows {windows_profile}"),
+        ));
+    }
+    let windows_protocol = protocol(&text(active, "protocol"));
+    if windows_protocol != Some(rule.protocol) {
+        differences.push((
+            "protocol",
+            format!(
+                "svka {} windows {:?}",
+                rule.protocol,
+                text(active, "protocol")
+            ),
+        ));
+    }
+    let windows_ports = any_or(strings(active, "local_port"));
+    let svka_ports = any_or(rule.local_ports.clone());
+    let icmp = matches!(rule.protocol, 1 | 58);
+    if !icmp && windows_ports != svka_ports {
+        differences.push((
+            "local_port",
+            format!("svka {svka_ports:?} windows {windows_ports:?}"),
+        ));
+    }
+    let windows_program = text(active, "program");
+    let windows_program = if windows_program.eq_ignore_ascii_case("any") {
+        String::new()
+    } else {
+        windows_program
+    };
+    if !windows_program.eq_ignore_ascii_case(&expand(&rule.application)) {
+        differences.push((
+            "program",
+            format!("svka {:?} windows {windows_program:?}", rule.application),
+        ));
+    }
+    let windows_service = text(active, "service");
+    let windows_service = if windows_service.eq_ignore_ascii_case("any") {
+        String::new()
+    } else {
+        windows_service
+    };
+    if !windows_service.eq_ignore_ascii_case(&rule.service) {
+        differences.push((
+            "service",
+            format!("svka {:?} windows {windows_service:?}", rule.service),
+        ));
+    }
+    let windows_types = interface_type(&text(active, "interface_type"));
+    let svka_types: BTreeSet<String> = rule
+        .interface_types
+        .iter()
+        .flat_map(|item| interface_type(item))
+        .collect();
+    if windows_types != svka_types {
+        differences.push((
+            "interface_type",
+            format!("svka {svka_types:?} windows {windows_types:?}"),
+        ));
+    }
+    differences.extend(compare_scope(rule, active));
+    let dynamic_transport = text(active, "enforcement").contains("NoDynamicTransport");
+    let trust_tuple = rule
+        .unmodeled_fields
+        .iter()
+        .any(|field| field == "TTK" || field.starts_with("TTK2_"));
+    if dynamic_transport && !trust_tuple {
+        differences.push((
+            "enforcement",
+            format!(
+                "windows {} but svka models the rule as unconditional",
+                text(active, "enforcement")
+            ),
+        ));
+    }
+    differences
+}
+
 #[test]
 fn firewall_rule_parse_agrees_with_the_active_store_on_ci_runners() {
     if !on_ci() {
@@ -255,6 +301,19 @@ fn firewall_rule_parse_agrees_with_the_active_store_on_ci_runners() {
             .collect::<Vec<_>>()
             .join(" ")
         ));
+    }
+    let mut statuses: BTreeMap<String, usize> = BTreeMap::new();
+    for rule in active.values() {
+        *statuses
+            .entry(format!(
+                "{} [{}]",
+                text(rule, "primary"),
+                text(rule, "enforcement")
+            ))
+            .or_default() += 1;
+    }
+    for (status, count) in &statuses {
+        lines.push(format!("active store status {count:>4}  {status}"));
     }
     let mut compared = 0;
     let mut missing = Vec::new();
