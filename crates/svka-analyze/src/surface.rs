@@ -881,10 +881,7 @@ mod tests {
     fn address_items_cover_masks_prefixes_and_ranges() {
         let v4: IpAddr = "198.51.100.21".parse().expect("address");
         let v6: IpAddr = "2001:db8:a1e0::1".parse().expect("address");
-        assert_eq!(
-            address_item_match("198.0.0.0/255.192.0.0", &v4),
-            Match::Yes
-        );
+        assert_eq!(address_item_match("198.0.0.0/255.192.0.0", &v4), Match::Yes);
         assert_eq!(
             address_item_match("203.0.113.0/255.255.255.0", &v4),
             Match::No
