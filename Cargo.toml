@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/svka-model", "crates/svka-collect-windows", "crates/svka-analyze", "crates/svka-normalize", "crates/svka-cli", "xtask"]
+members = ["crates/svka-model", "crates/svka-collect-windows", "crates/svka-analyze", "crates/svka-normalize", "crates/svka-state", "crates/svka-assert", "crates/svka-cli", "xtask"]
 
 [workspace.package]
 version = "0.1.0"
@@ -20,6 +20,8 @@ jsonschema = { version = "0.65.0", default-features = false }
 svka-collect-windows = { path = "crates/svka-collect-windows" }
 svka-analyze = { path = "crates/svka-analyze" }
 svka-normalize = { path = "crates/svka-normalize" }
+svka-state = { path = "crates/svka-state" }
+svka-assert = { path = "crates/svka-assert" }
 windows = { version = "0.101.0", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_Security", "Win32_Security_Authorization", "Win32_System_SystemInformation", "Win32_System_Registry", "Win32_NetworkManagement_WindowsFirewall", "Win32_System_Com", "Win32_System_Ole", "Win32_System_Variant", "Win32_Networking_WinHttp", "Win32_Networking_NetworkListManager", "Wdk_System_SystemInformation", "Win32_Storage_FileSystem", "Win32_System_Services"] }
 
 [workspace.lints.rust]

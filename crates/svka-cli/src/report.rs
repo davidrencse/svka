@@ -93,6 +93,9 @@ pub fn findings(report: &Report) -> String {
     );
     let _ = writeln!(output, "{}", baseline_line(&report.baseline));
     output.push_str(&normalization_lines(&report.normalization));
+    for error in &report.engine_errors {
+        let _ = writeln!(output, "engine error: {error}");
+    }
     output.push_str("run svka explain ID for the evidence and limitations behind a finding\n");
     output
 }
@@ -137,6 +140,21 @@ pub fn explain(finding: &Finding, evidence: &[Evidence]) -> String {
             .map_or_else(|| "undetermined".to_owned(), |value| snake(&value))
     );
     let _ = writeln!(output, "status       {}", snake(&finding.status));
+    let _ = writeln!(
+        output,
+        "provenance   {}",
+        finding.provenance_chain.join(" from ")
+    );
+    let _ = writeln!(
+        output,
+        "entities     {}",
+        finding
+            .affected_entities
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
     let _ = writeln!(output, "\n{}", finding.explanation);
     let _ = writeln!(output, "\nimpact: {}", finding.potential_impact);
     output.push_str("\nlimitations:\n");

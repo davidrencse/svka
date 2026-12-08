@@ -654,6 +654,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "svka-assert"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "svka-model",
+]
+
+[[package]]
 name = "svka-cli"
 version = "0.1.0"
 dependencies = [
@@ -661,9 +670,11 @@ dependencies = [
  "serde",
  "serde_json",
  "svka-analyze",
+ "svka-assert",
  "svka-collect-windows",
  "svka-model",
  "svka-normalize",
+ "svka-state",
 ]
 
 [[package]]
@@ -693,6 +704,16 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "svka-collect-windows",
+]
+
+[[package]]
+name = "svka-state"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "svka-collect-windows",
+ "svka-model",
 ]
 
 [[package]]

@@ -459,3 +459,28 @@ fn malformed_records_in_a_replayed_snapshot_are_rejected_and_reported() {
     assert!(ok);
     assert!(health.contains("R-PORT"), "{health}");
 }
+
+#[test]
+fn every_finding_is_backed_by_an_assertion_and_entities() {
+    let workspace = Workspace::new("assertions");
+    let snapshot = workspace.write("snapshot.json", &fixture());
+    let baseline = workspace.0.join("baseline.json");
+    let report = findings_json(&snapshot, &baseline);
+    let assertions = report["assertions"].as_array().expect("assertions");
+    assert!(report.get("engine_errors").is_none(), "{report:#}");
+    for finding in report["findings"].as_array().expect("findings") {
+        let assertion_id = &finding["provenance_chain"][0];
+        let assertion = assertions
+            .iter()
+            .find(|item| &item["assertion_id"] == assertion_id)
+            .expect("assertion for finding");
+        assert_eq!(assertion["evidence_class"], finding["evidence_class"]);
+        assert_eq!(assertion["subjects"], finding["affected_entities"]);
+        assert!(
+            !finding["affected_entities"]
+                .as_array()
+                .expect("entities")
+                .is_empty()
+        );
+    }
+}

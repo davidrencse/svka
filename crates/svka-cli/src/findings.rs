@@ -5,13 +5,17 @@ use std::net::IpAddr;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use svka_analyze::surface::{Reachability, Transport};
+use svka_assert::{AssertionStore, Inputs, InsertOutcome};
 use svka_collect_windows::{HostSnapshot, ProcessAccess, ProcessRecord};
 use svka_model::{
-    BootId, Confidence, ContentHash, DetectionCategory, EntityId, Evidence, EvidenceClass,
-    EvidenceId, Finding, FindingStatus, KnownLimitation, SchemaVersion, Severity, SourceClock,
-    Timestamp,
+    Assertion, AssertionId, Confidence, ContentHash, DetectionCategory, EntityId, Evidence,
+    EvidenceClass, EvidenceId, Finding, FindingStatus, KnownLimitation, SchemaVersion, Severity,
+    Timestamp, Validity,
 };
 use svka_normalize::NormalizationReport;
+use svka_state::{StateSnapshot, entity_id};
+
+pub use svka_state::observed_at;
 
 use crate::baseline::{self, Baseline};
 use crate::exposure;
@@ -23,8 +27,6 @@ const VERSION: SchemaVersion = SchemaVersion {
     minor: 1,
     patch: 0,
 };
-
-const FILETIME_UNIX_OFFSET: u64 = 116_444_736_000_000_000;
 
 const FIREWALL_SCOPE: &str = "evaluation covers Windows Defender Firewall rules; third-party filters, IPsec policy, router port forwarding and VPN access rules are not modeled";
 
@@ -46,6 +48,9 @@ pub struct Report {
     pub normalization: NormalizationReport,
     pub findings: Vec<Finding>,
     pub evidence: Vec<Evidence>,
+    pub assertions: Vec<Assertion>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub engine_errors: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,7 +65,7 @@ struct Draft {
     detection_id: &'static str,
     category: DetectionCategory,
     key: String,
-    entity: String,
+    entities: Vec<EntityId>,
     severity: Severity,
     evidence_class: EvidenceClass,
     confidence: Option<Confidence>,
@@ -68,23 +73,6 @@ struct Draft {
     potential_impact: String,
     limitations: Vec<String>,
     evidence: Map<String, Value>,
-}
-
-#[must_use]
-pub fn observed_at(snapshot: &HostSnapshot) -> Timestamp {
-    let realtime_ns = snapshot
-        .boot
-        .realtime_100ns
-        .checked_sub(FILETIME_UNIX_OFFSET)
-        .and_then(|value| i64::try_from(value).ok())
-        .and_then(|value| value.checked_mul(100));
-    Timestamp {
-        boot_id: BootId::derive(snapshot.boot.boot_id_material.as_bytes()),
-        monotonic_ns: snapshot.boot.uptime_ms.saturating_mul(1_000_000),
-        realtime_ns,
-        source_clock: SourceClock::Boottime,
-        clock_discontinuity: None,
-    }
 }
 
 fn endpoint(address: &IpAddr, port: u16) -> String {
@@ -145,6 +133,7 @@ fn classify(
 fn surface_draft(
     item: &exposure::ListenerExposure,
     record: Option<&&ProcessRecord>,
+    state: &StateSnapshot,
 ) -> Option<Draft> {
     let listener = &item.listener;
     if listener.address.is_loopback() {
@@ -215,7 +204,15 @@ fn surface_draft(
             "{transport}|{}|{}|{identity}",
             listener.address, listener.port
         ),
-        entity: format!("socket|{transport}|{}|{}", listener.address, listener.port),
+        entities: std::iter::once(state.socket(
+            transport,
+            &listener.address,
+            listener.port,
+            None,
+            item.pid,
+        ))
+        .chain(state.process(item.pid).cloned())
+        .collect(),
         severity,
         evidence_class,
         confidence,
@@ -234,7 +231,7 @@ fn surface_draft(
     })
 }
 
-fn surface(snapshot: &HostSnapshot) -> Vec<Draft> {
+fn surface(snapshot: &HostSnapshot, state: &StateSnapshot) -> Vec<Draft> {
     let processes: BTreeMap<u32, &ProcessRecord> = snapshot
         .processes
         .iter()
@@ -242,8 +239,15 @@ fn surface(snapshot: &HostSnapshot) -> Vec<Draft> {
         .collect();
     exposure::listeners(snapshot)
         .iter()
-        .filter_map(|item| surface_draft(item, processes.get(&item.pid)))
+        .filter_map(|item| surface_draft(item, processes.get(&item.pid), state))
         .collect()
+}
+
+fn proxy_entity(address: Option<&str>, protocol: &str) -> EntityId {
+    entity_id(
+        "proxy",
+        &object(json!({"address": address, "port": Value::Null, "protocol": protocol})),
+    )
 }
 
 fn proxy(snapshot: &HostSnapshot) -> Vec<Draft> {
@@ -254,7 +258,7 @@ fn proxy(snapshot: &HostSnapshot) -> Vec<Draft> {
             detection_id: "D-PROXY-01",
             category: DetectionCategory::Mitm,
             key: "wpad|current_user".to_owned(),
-            entity: "configuration|proxy".to_owned(),
+            entities: vec![proxy_entity(None, "wpad")],
             severity: Severity::Low,
             evidence_class: EvidenceClass::PotentialExposure,
             confidence: Some(Confidence::High),
@@ -280,7 +284,7 @@ fn proxy(snapshot: &HostSnapshot) -> Vec<Draft> {
             detection_id: "D-PROXY-01",
             category: DetectionCategory::Mitm,
             key: format!("proxy|{label}|{value}"),
-            entity: "configuration|proxy".to_owned(),
+            entities: vec![proxy_entity(Some(value), label)],
             severity: Severity::Info,
             evidence_class: EvidenceClass::Observed,
             confidence: Some(Confidence::High),
@@ -313,7 +317,13 @@ fn configuration_drift(previous: &Baseline, snapshot: &HostSnapshot) -> Vec<Draf
                 detection_id: "D-CFG-01",
                 category: DetectionCategory::Configuration,
                 key: format!("cfg|{}|{}", change.section, change.current_digest),
-                entity: format!("configuration|{}", change.section),
+                entities: vec![entity_id(
+                    "policy",
+                    &object(json!({
+                        "policy_name": format!("local {}", change.section),
+                        "policy_version": Value::Null,
+                    })),
+                )],
                 severity: Severity::Info,
                 evidence_class: EvidenceClass::Observed,
                 confidence: Some(Confidence::High),
@@ -336,7 +346,12 @@ fn configuration_drift(previous: &Baseline, snapshot: &HostSnapshot) -> Vec<Draf
         .collect()
 }
 
-fn finish(draft: Draft, time: &Timestamp) -> (Finding, Evidence) {
+struct Built {
+    finding: Option<Finding>,
+    evidence: Evidence,
+}
+
+fn finish(draft: Draft, time: &Timestamp, store: &mut AssertionStore) -> Result<Built, String> {
     let key = ContentHash::of(draft.key.as_bytes());
     let finding_id = Finding::derive_id(draft.detection_id, VERSION.major, &key);
     let content = Value::Object(draft.evidence.clone());
@@ -350,7 +365,45 @@ fn finish(draft: Draft, time: &Timestamp) -> (Finding, Evidence) {
         input_evidence_ids: Vec::new(),
         assumption_ids: Vec::new(),
         source_event_sequences: Vec::new(),
-        content: draft.evidence,
+        content: draft.evidence.clone(),
+    };
+    let assertion = Assertion {
+        assertion_id: AssertionId::derive(
+            format!("{}\u{1f}{content}\u{1f}{}", key.as_str(), time.monotonic_ns).as_bytes(),
+        ),
+        kind: draft.detection_id.to_owned(),
+        key,
+        subjects: draft.entities.clone(),
+        objects: Vec::new(),
+        evidence_class: draft.evidence_class,
+        confidence: draft.confidence,
+        validity: Validity {
+            from: *time,
+            to: None,
+        },
+        evidence_ids: vec![evidence_id.clone()],
+        assumption_ids: Vec::new(),
+        producer: format!("{PRODUCER} {}", draft.detection_id),
+        supersedes: None,
+        content: Some(draft.evidence),
+    };
+    let outcome = store
+        .insert(
+            assertion,
+            Inputs {
+                classes: &[EvidenceClass::Observed],
+                compromise_criteria_met: false,
+            },
+        )
+        .map_err(|error| format!("{} {finding_id}: {error:?}", draft.detection_id))?;
+    let assertion_id = match outcome {
+        InsertOutcome::Added(id) | InsertOutcome::Superseded { current: id, .. } => id,
+        InsertOutcome::Extended(_) => {
+            return Ok(Built {
+                finding: None,
+                evidence,
+            });
+        }
     };
     let finding = Finding {
         schema_version: VERSION,
@@ -358,11 +411,15 @@ fn finish(draft: Draft, time: &Timestamp) -> (Finding, Evidence) {
         detection_category: draft.category,
         detection_id: draft.detection_id.to_owned(),
         detection_version: VERSION,
-        affected_entities: vec![EntityId::derive(draft.entity.as_bytes())],
+        affected_entities: draft.entities,
         first_seen: *time,
         last_seen: *time,
-        evidence_ids: vec![evidence_id],
-        provenance_chain: vec![format!("{PRODUCER} {}", draft.detection_id)],
+        evidence_ids: vec![evidence_id.clone()],
+        provenance_chain: vec![
+            assertion_id.to_string(),
+            evidence_id.to_string(),
+            format!("{PRODUCER} {}", draft.detection_id),
+        ],
         assumption_ids: Vec::new(),
         severity: draft.severity,
         severity_overridden_by_rule: None,
@@ -380,7 +437,10 @@ fn finish(draft: Draft, time: &Timestamp) -> (Finding, Evidence) {
         related_finding_ids: Vec::new(),
         status: FindingStatus::Active,
     };
-    (finding, evidence)
+    Ok(Built {
+        finding: Some(finding),
+        evidence,
+    })
 }
 
 #[must_use]
@@ -389,8 +449,9 @@ pub fn build(
     previous: Result<Option<Baseline>, String>,
     normalization: NormalizationReport,
 ) -> Report {
-    let time = observed_at(snapshot);
-    let mut drafts = surface(snapshot);
+    let state = svka_state::build(snapshot, 1);
+    let time = state.observed_at;
+    let mut drafts = surface(snapshot, &state);
     drafts.extend(proxy(snapshot));
     let baseline = match previous {
         Ok(Some(previous)) => {
@@ -402,20 +463,29 @@ pub fn build(
         Ok(None) => BaselineStatus::NotAccepted,
         Err(reason) => BaselineStatus::Unreadable { reason },
     };
-    let mut unique: BTreeMap<String, (Finding, Evidence)> = BTreeMap::new();
+    let mut store = AssertionStore::default();
+    let mut findings = Vec::new();
+    let mut evidence: BTreeMap<String, Evidence> = BTreeMap::new();
+    let mut engine_errors = Vec::new();
     for draft in drafts {
-        let (finding, evidence) = finish(draft, &time);
-        unique
-            .entry(finding.finding_id.as_str().to_owned())
-            .or_insert((finding, evidence));
+        match finish(draft, &time, &mut store) {
+            Ok(built) => {
+                evidence.insert(built.evidence.evidence_id.to_string(), built.evidence);
+                findings.extend(built.finding);
+            }
+            Err(message) => engine_errors.push(message),
+        }
     }
-    let (mut findings, evidence): (Vec<Finding>, Vec<Evidence>) = unique.into_values().unzip();
     findings.sort_by(|left, right| left.ordering_key().cmp(&right.ordering_key()));
+    let assertions = store.active().into_iter().cloned().collect();
+    let evidence = evidence.into_values().collect();
     Report {
         observed_at: time,
         baseline,
         normalization,
         findings,
         evidence,
+        assertions,
+        engine_errors,
     }
 }
