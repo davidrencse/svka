@@ -202,6 +202,34 @@ fn write_evidence(root: &Path, bundle: &VerificationEvidence) -> Result<String, 
     Ok(format!("evidence/{name}"))
 }
 
+fn failure_excerpt(output: &str) -> Vec<&str> {
+    let lines: Vec<&str> = output.lines().collect();
+    let mut keep = vec![false; lines.len()];
+    for (index, line) in lines.iter().enumerate() {
+        let marker = line.contains("panicked")
+            || line.contains("FAILED")
+            || line.starts_with("error")
+            || line.contains("---- ");
+        if marker {
+            for slot in keep.iter_mut().skip(index).take(25) {
+                *slot = true;
+            }
+        }
+    }
+    for slot in keep.iter_mut().rev().take(40) {
+        *slot = true;
+    }
+    for slot in keep.iter_mut().take(20) {
+        *slot = true;
+    }
+    lines
+        .into_iter()
+        .zip(keep)
+        .filter_map(|(line, kept)| kept.then_some(line))
+        .take(400)
+        .collect()
+}
+
 pub fn verify(root: &Path, profile: VerificationProfile) -> ExitCode {
     let started_at = evidence::rfc3339_utc(SystemTime::now());
     let files = scan::repository_files(root);
@@ -218,7 +246,7 @@ pub fn verify(root: &Path, profile: VerificationProfile) -> ExitCode {
         };
         println!("{gate_id:<16} {label:<8} {duration_ms} ms");
         if matches!(outcome.status, GateStatus::Failed | GateStatus::Error) {
-            for line in outcome.output.lines().take(60) {
+            for line in failure_excerpt(&outcome.output) {
                 println!("    {line}");
             }
         }
