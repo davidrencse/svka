@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/svka-model", "xtask"]
+members = ["crates/svka-model", "crates/svka-collect-windows", "crates/svka-cli", "xtask"]
 
 [workspace.package]
 version = "0.1.0"
@@ -17,6 +17,8 @@ serde_json = "1.0.157"
 blake3 = "1.8.9"
 yaml-rust2 = "0.13.2"
 jsonschema = { version = "0.65.0", default-features = false }
+svka-collect-windows = { path = "crates/svka-collect-windows" }
+windows = { version = "0.101.0", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_Security", "Win32_Security_Authorization", "Win32_System_SystemInformation", "Win32_System_Registry"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
