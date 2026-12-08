@@ -17,6 +17,15 @@ jobs:
         run: rustup show active-toolchain
       - name: verify
         run: cargo xtask verify --profile quick
+        env:
+          SVKA_CAPTURE_DIR: ${{ github.workspace }}/capture
+      - name: capture
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: capture-${{ matrix.os }}
+          path: capture/
+          if-no-files-found: ignore
       - name: evidence
         if: always()
         uses: actions/upload-artifact@v7

@@ -169,7 +169,26 @@ fn run_gate(root: &Path, files: &[String], gate_id: &str) -> Outcome {
         "G-DENY" => Outcome::not_run("cargo-deny is not installed"),
         "G-VET" if cargo_subcommand_available(root, "vet") => run_cargo(root, &["vet"]),
         "G-VET" => Outcome::not_run("cargo-vet is not installed"),
+        "G-REPLAY" => replay_gate(root),
         _ => Outcome::not_run("gate is not implemented yet in this milestone"),
+    }
+}
+
+fn replay_gate(root: &Path) -> Outcome {
+    match crate::replay::check(root) {
+        Ok(report) if report.fixtures == 0 => Outcome::not_run("no fixtures under fixtures/"),
+        Ok(report) => {
+            let mut outcome = Outcome::from_problems(&report.problems, report.fixtures);
+            outcome.command = Some(report.command);
+            outcome
+        }
+        Err(message) => Outcome {
+            status: GateStatus::Error,
+            command: Some("cargo build -p svka-cli".to_owned()),
+            exit_code: None,
+            output: message,
+            metrics: None,
+        },
     }
 }
 
@@ -230,11 +249,22 @@ fn failure_excerpt(output: &str) -> Vec<&str> {
         .collect()
 }
 
-pub fn verify(root: &Path, profile: VerificationProfile) -> ExitCode {
+pub fn verify(root: &Path, profile: VerificationProfile, selected: &[String]) -> ExitCode {
     let started_at = evidence::rfc3339_utc(SystemTime::now());
+    let available = gate_ids(profile);
+    if let Some(unknown) = selected
+        .iter()
+        .find(|gate| !available.contains(&gate.as_str()))
+    {
+        eprintln!("gate {unknown} is not part of the selected profile");
+        return ExitCode::from(64);
+    }
     let files = scan::repository_files(root);
     let mut gates = Vec::new();
-    for gate_id in gate_ids(profile) {
+    for gate_id in available
+        .into_iter()
+        .filter(|gate| selected.is_empty() || selected.iter().any(|item| item == gate))
+    {
         let clock = Instant::now();
         let outcome = run_gate(root, &files, gate_id);
         let duration_ms = u64::try_from(clock.elapsed().as_millis()).unwrap_or(u64::MAX);
