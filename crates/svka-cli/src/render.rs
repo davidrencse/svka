@@ -2,7 +2,12 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::net::IpAddr;
 
-use svka_collect_windows::{Family, HostSnapshot, ProcessAccess, ProcessRecord, TcpState};
+use crate::exposure;
+
+use svka_analyze::surface::Reachability;
+use svka_collect_windows::{
+    Family, FirewallAction, HostSnapshot, ProcessAccess, ProcessRecord, RuleDirection, TcpState,
+};
 
 fn table(headers: &[&str], rows: &[Vec<String>]) -> String {
     let mut widths: Vec<usize> = headers
@@ -214,47 +219,246 @@ pub fn connections(snapshot: &HostSnapshot) -> String {
     table(&["program", "pid", "state", "local", "remote"], &rows)
 }
 
-fn reach(address: &IpAddr) -> &'static str {
-    if address.is_loopback() {
-        "this pc only"
-    } else if address.is_unspecified() {
-        "every network this pc joins"
-    } else {
-        "networks on that address"
+fn verdict_text(verdicts: &[(String, Reachability)]) -> String {
+    let short = |verdict: &Reachability| {
+        let text = verdict.summary();
+        if text.chars().count() > 70 {
+            let cut: String = text.chars().take(67).collect();
+            format!("{cut}...")
+        } else {
+            text
+        }
+    };
+    match verdicts {
+        [] => "unknown: no connected interface".to_owned(),
+        [(_, verdict)] => short(verdict),
+        [(_, first), rest @ ..] if rest.iter().all(|(_, verdict)| verdict == first) => short(first),
+        _ => verdicts
+            .iter()
+            .map(|(profile, verdict)| format!("{profile}: {}", short(verdict)))
+            .collect::<Vec<_>>()
+            .join(" | "),
     }
 }
 
 pub fn listening(snapshot: &HostSnapshot) -> String {
     let processes = process_index(snapshot);
-    let mut rows: Vec<Vec<String>> = snapshot
-        .tcp
+    let mut exposures = exposure::listeners(snapshot);
+    exposures.sort_by_key(|item| {
+        (
+            !item.verdicts.iter().any(|(_, verdict)| verdict.is_open()),
+            item.listener.port,
+        )
+    });
+    let rows: Vec<Vec<String>> = exposures
         .iter()
-        .filter(|entry| entry.state == TcpState::Listen)
-        .map(|entry| {
+        .map(|item| {
             vec![
-                "tcp".to_owned(),
-                endpoint(&entry.local_address, entry.local_port),
-                program(&processes, entry.pid),
-                entry.pid.to_string(),
-                reach(&entry.local_address).to_owned(),
+                format!("{:?}", item.transport).to_lowercase(),
+                endpoint(&item.listener.address, item.listener.port),
+                program(&processes, item.pid),
+                item.pid.to_string(),
+                verdict_text(&item.verdicts),
             ]
         })
         .collect();
-    rows.extend(snapshot.udp.iter().map(|entry| {
-        vec![
-            "udp".to_owned(),
-            endpoint(&entry.local_address, entry.local_port),
-            program(&processes, entry.pid),
-            entry.pid.to_string(),
-            reach(&entry.local_address).to_owned(),
-        ]
-    }));
+    let open = exposures
+        .iter()
+        .filter(|item| item.verdicts.iter().any(|(_, verdict)| verdict.is_open()))
+        .count();
+    let interfaces: Vec<String> = exposure::ingress_points(snapshot)
+        .into_iter()
+        .map(|point| point.label)
+        .collect();
     let mut output = table(
-        &["protocol", "bound to", "program", "pid", "reachable from"],
+        &[
+            "protocol",
+            "bound to",
+            "program",
+            "pid",
+            "inbound from other devices",
+        ],
         &rows,
     );
-    output.push_str("reachable from describes the bind address only; Windows Defender Firewall may still block inbound traffic\n");
+    let _ = writeln!(
+        output,
+        "\n{open} of {} listening sockets accept inbound traffic from other devices on connected interfaces: {}",
+        exposures.len(),
+        join(&interfaces)
+    );
+    output.push_str("firewall evaluation covers Windows Defender Firewall rules only; third-party filters and router port forwarding are not modeled\n");
     output
+}
+
+pub fn firewall(snapshot: &HostSnapshot) -> String {
+    let state = &snapshot.configuration.firewall;
+    let rows: Vec<Vec<String>> = state
+        .profiles
+        .iter()
+        .map(|profile| {
+            vec![
+                format!("{:?}", profile.profile).to_lowercase(),
+                yes_no(profile.active),
+                yes_no(profile.enabled),
+                yes_no(profile.block_all_inbound),
+                format!("{:?}", profile.default_inbound).to_lowercase(),
+                format!("{:?}", profile.default_outbound).to_lowercase(),
+            ]
+        })
+        .collect();
+    let mut output = table(
+        &[
+            "profile",
+            "active",
+            "enabled",
+            "block all inbound",
+            "default inbound",
+            "default outbound",
+        ],
+        &rows,
+    );
+    let enabled: Vec<_> = state.rules.iter().filter(|rule| rule.enabled).collect();
+    let inbound_allow = enabled
+        .iter()
+        .filter(|rule| {
+            rule.direction == RuleDirection::Inbound && rule.action == FirewallAction::Allow
+        })
+        .count();
+    let _ = writeln!(
+        output,
+        "\n{} rules, {} enabled, {} enabled inbound allow rules",
+        state.rules.len(),
+        enabled.len(),
+        inbound_allow
+    );
+    for error in &state.errors {
+        let _ = writeln!(output, "visibility: firewall {error}");
+    }
+    output
+}
+
+pub fn dns(snapshot: &HostSnapshot) -> String {
+    let resolver = &snapshot.configuration.resolver;
+    let rows: Vec<Vec<String>> = snapshot
+        .adapters
+        .iter()
+        .filter(|adapter| adapter.oper_status == 1 && !adapter.dns_servers.is_empty())
+        .map(|adapter| {
+            let encrypted: Vec<String> = adapter
+                .dns_servers
+                .iter()
+                .map(|server| {
+                    let text = server.to_string();
+                    let configured = resolver.doh_interface_servers.iter().any(|entry| {
+                        entry.server == text
+                            && adapter
+                                .adapter_name
+                                .eq_ignore_ascii_case(&entry.interface_guid)
+                    });
+                    let known = resolver
+                        .doh_known_servers
+                        .iter()
+                        .any(|entry| entry.server == text);
+                    match (configured, known) {
+                        (true, _) => format!("{text} (DoH configured)"),
+                        (false, true) => format!("{text} (DoH capable, not configured)"),
+                        _ => format!("{text} (plaintext)"),
+                    }
+                })
+                .collect();
+            vec![adapter.friendly_name.clone(), encrypted.join(", ")]
+        })
+        .collect();
+    let mut output = table(&["adapter", "dns servers"], &rows);
+    let _ = writeln!(
+        output,
+        "\nname resolution policy rules: {}",
+        resolver.nrpt_rules.len()
+    );
+    for rule in &resolver.nrpt_rules {
+        let _ = writeln!(
+            output,
+            "  {:?} {} -> {}",
+            rule.source,
+            rule.namespaces.join(" "),
+            if rule.servers.is_empty() {
+                "-"
+            } else {
+                &rule.servers
+            }
+        );
+    }
+    if let Some(policy) = resolver.doh_policy {
+        let _ = writeln!(output, "DNS over HTTPS group policy value: {policy}");
+    }
+    output.push_str(
+        "plaintext DNS reveals every name you look up to the network and resolver operator\n",
+    );
+    output
+}
+
+pub fn proxy(snapshot: &HostSnapshot) -> String {
+    let proxy = &snapshot.configuration.proxy;
+    let value = |text: &str| {
+        if text.is_empty() {
+            "-".to_owned()
+        } else {
+            text.to_owned()
+        }
+    };
+    let rows = vec![
+        vec![
+            "user automatic detection (WPAD)".to_owned(),
+            yes_no(proxy.user_auto_detect),
+        ],
+        vec![
+            "user automatic configuration script".to_owned(),
+            value(&proxy.user_auto_config_url),
+        ],
+        vec!["user proxy".to_owned(), value(&proxy.user_proxy)],
+        vec!["user bypass list".to_owned(), value(&proxy.user_bypass)],
+        vec![
+            "system WinHTTP proxy".to_owned(),
+            value(&proxy.winhttp_proxy),
+        ],
+    ];
+    let mut output = table(&["setting", "value"], &rows);
+    if proxy.user_auto_detect {
+        output.push_str("automatic proxy detection lets a device on the local network offer a proxy configuration\n");
+    }
+    for error in &proxy.errors {
+        let _ = writeln!(output, "visibility: proxy {error}");
+    }
+    output
+}
+
+pub fn hosts(snapshot: &HostSnapshot) -> String {
+    let file = &snapshot.configuration.hosts;
+    let rows: Vec<Vec<String>> = file
+        .entries
+        .iter()
+        .map(|entry| {
+            vec![
+                entry.line.to_string(),
+                entry.address.clone(),
+                entry.names.join(" "),
+            ]
+        })
+        .collect();
+    let mut output = table(&["line", "address", "names"], &rows);
+    let _ = writeln!(output, "\n{} entries in {}", file.entries.len(), file.path);
+    if let Some(error) = &file.error {
+        let _ = writeln!(output, "visibility: hosts file unreadable: {error}");
+    }
+    output
+}
+
+fn yes_no(value: bool) -> String {
+    if value {
+        "yes".to_owned()
+    } else {
+        "no".to_owned()
+    }
 }
 
 pub fn processes(snapshot: &HostSnapshot) -> String {

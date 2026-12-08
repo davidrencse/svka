@@ -646,10 +646,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "svka-analyze"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "svka-cli"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+ "svka-analyze",
  "svka-collect-windows",
 ]
 

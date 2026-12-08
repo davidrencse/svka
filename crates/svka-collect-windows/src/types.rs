@@ -3,6 +3,8 @@ use std::net::IpAddr;
 
 use serde::{Deserialize, Serialize};
 
+use crate::config::Configuration;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Family {
@@ -183,6 +185,23 @@ pub enum ProcessAccess {
     Exited,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImagePathSource {
+    ProcessHandle,
+    KernelProcessTable,
+}
+
+#[must_use]
+pub fn dos_path_from_device(path: &str, devices: &[(String, String)]) -> Option<String> {
+    devices.iter().find_map(|(device, drive)| {
+        let head = path.get(..device.len())?;
+        let rest = path.get(device.len()..)?;
+        (head.eq_ignore_ascii_case(device) && rest.starts_with('\\'))
+            .then(|| format!("{drive}{rest}"))
+    })
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProcessRecord {
@@ -192,9 +211,15 @@ pub struct ProcessRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_path_source: Option<ImagePathSource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub creation_time_100ns: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_sid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_container: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub services: Option<Vec<String>>,
     pub access: ProcessAccess,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub access_failures: Vec<String>,
@@ -229,6 +254,7 @@ pub struct HostSnapshot {
     pub udp: Vec<UdpEndpoint>,
     pub processes: Vec<ProcessRecord>,
     pub failures: Vec<TableFailure>,
+    pub configuration: Configuration,
     pub elapsed_ms: u64,
 }
 
@@ -286,6 +312,29 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<TcpEndpoint>(&text).expect("parses"),
             record
+        );
+    }
+
+    #[test]
+    fn device_paths_map_to_drive_letters() {
+        let devices = vec![
+            (r"\Device\HarddiskVolume3".to_owned(), "C:".to_owned()),
+            (r"\Device\HarddiskVolume30".to_owned(), "D:".to_owned()),
+        ];
+        assert_eq!(
+            dos_path_from_device(
+                r"\Device\HarddiskVolume3\Windows\System32\svchost.exe",
+                &devices
+            ),
+            Some(r"C:\Windows\System32\svchost.exe".to_owned())
+        );
+        assert_eq!(
+            dos_path_from_device(r"\Device\HarddiskVolume30\x.exe", &devices),
+            Some(r"D:\x.exe".to_owned())
+        );
+        assert_eq!(
+            dos_path_from_device(r"\Device\Mup\server\x.exe", &devices),
+            None
         );
     }
 }

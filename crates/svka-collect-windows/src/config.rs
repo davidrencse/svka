@@ -1,0 +1,425 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FirewallProfileKind {
+    Domain,
+    Private,
+    Public,
+}
+
+impl FirewallProfileKind {
+    pub const ALL: [Self; 3] = [Self::Domain, Self::Private, Self::Public];
+
+    #[must_use]
+    pub const fn mask(self) -> i32 {
+        match self {
+            Self::Domain => 1,
+            Self::Private => 2,
+            Self::Public => 4,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FirewallAction {
+    Allow,
+    Block,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RuleDirection {
+    Inbound,
+    Outbound,
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FirewallProfile {
+    pub profile: FirewallProfileKind,
+    pub active: bool,
+    pub enabled: bool,
+    pub block_all_inbound: bool,
+    pub default_inbound: FirewallAction,
+    pub default_outbound: FirewallAction,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RuleStore {
+    Local,
+    GroupPolicy,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FirewallRule {
+    pub id: String,
+    pub store: RuleStore,
+    pub version: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub grouping: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub application: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub service: String,
+    pub protocol: i32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub local_ports: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remote_ports: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub local_addresses_v4: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub local_addresses_v6: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remote_addresses_v4: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remote_addresses_v6: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remote_address_keywords: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub interface_types: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub interfaces: Vec<String>,
+    pub direction: RuleDirection,
+    pub action: FirewallAction,
+    pub enabled: bool,
+    pub profiles: i32,
+    pub edge_traversal: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub app_package: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub package_family: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub local_user_owner: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub local_user_authorized: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub remote_user_authorized: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub remote_machine_authorized: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unmodeled_fields: Vec<String>,
+}
+
+const INFORMATIONAL_FIELDS: [&str; 9] = [
+    "Name",
+    "Desc",
+    "EmbedCtxt",
+    "Platform",
+    "Platform2",
+    "Defer",
+    "TTK",
+    "ICMP4",
+    "ICMP6",
+];
+
+fn profile_mask(value: &str) -> i32 {
+    match value.to_ascii_lowercase().as_str() {
+        "domain" => 1,
+        "private" => 2,
+        "public" => 4,
+        _ => 0,
+    }
+}
+
+#[must_use]
+pub fn parse_firewall_rule(id: &str, store: RuleStore, text: &str) -> FirewallRule {
+    let mut segments = text.split('|').filter(|segment| !segment.is_empty());
+    let version = segments.next().unwrap_or_default().to_owned();
+    let mut rule = FirewallRule {
+        id: id.to_owned(),
+        store,
+        version,
+        name: String::new(),
+        grouping: String::new(),
+        application: String::new(),
+        service: String::new(),
+        protocol: 256,
+        local_ports: Vec::new(),
+        remote_ports: Vec::new(),
+        local_addresses_v4: Vec::new(),
+        local_addresses_v6: Vec::new(),
+        remote_addresses_v4: Vec::new(),
+        remote_addresses_v6: Vec::new(),
+        remote_address_keywords: Vec::new(),
+        interface_types: Vec::new(),
+        interfaces: Vec::new(),
+        direction: RuleDirection::Unknown,
+        action: FirewallAction::Unknown,
+        enabled: false,
+        profiles: 0,
+        edge_traversal: false,
+        app_package: String::new(),
+        package_family: String::new(),
+        local_user_owner: String::new(),
+        local_user_authorized: String::new(),
+        remote_user_authorized: String::new(),
+        remote_machine_authorized: String::new(),
+        unmodeled_fields: Vec::new(),
+    };
+    for segment in segments {
+        let Some((key, value)) = segment.split_once('=') else {
+            rule.unmodeled_fields.push(segment.to_owned());
+            continue;
+        };
+        let owned = value.to_owned();
+        match key {
+            "Action" => {
+                rule.action = match value {
+                    "Allow" => FirewallAction::Allow,
+                    "Block" => FirewallAction::Block,
+                    _ => FirewallAction::Unknown,
+                };
+            }
+            "Active" => rule.enabled = value.eq_ignore_ascii_case("TRUE"),
+            "Dir" => {
+                rule.direction = match value {
+                    "In" => RuleDirection::Inbound,
+                    "Out" => RuleDirection::Outbound,
+                    _ => RuleDirection::Unknown,
+                };
+            }
+            "Protocol" => rule.protocol = value.parse().unwrap_or(-1),
+            "Profile" => rule.profiles |= profile_mask(value),
+            "Name" => rule.name = owned,
+            "EmbedCtxt" => rule.grouping = owned,
+            "App" => rule.application = owned,
+            "Svc" => rule.service = owned,
+            "LA4" => rule.local_addresses_v4.push(owned),
+            "LA6" => rule.local_addresses_v6.push(owned),
+            "RA4" => rule.remote_addresses_v4.push(owned),
+            "RA6" => rule.remote_addresses_v6.push(owned),
+            "RA42" | "RA62" => rule.remote_address_keywords.push(owned),
+            "IFType" => rule.interface_types.push(owned),
+            "If" => rule.interfaces.push(owned),
+            "Edge" => rule.edge_traversal = value.eq_ignore_ascii_case("TRUE"),
+            "AppPkgId" => rule.app_package = owned,
+            "PFN" => rule.package_family = owned,
+            "LUOwn" => rule.local_user_owner = owned,
+            "LUAuth" => rule.local_user_authorized = owned,
+            "RUAuth" => rule.remote_user_authorized = owned,
+            "RMAuth" => rule.remote_machine_authorized = owned,
+            _ if key == "LPort" || key.starts_with("LPort2_") => rule.local_ports.push(owned),
+            _ if key == "RPort" || key.starts_with("RPort2_") => rule.remote_ports.push(owned),
+            _ if INFORMATIONAL_FIELDS.contains(&key) || key.starts_with("TTK2_") => {}
+            _ => rule.unmodeled_fields.push(key.to_owned()),
+        }
+    }
+    if rule.profiles == 0 {
+        rule.profiles = 0x7fff_ffff;
+    }
+    rule
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InterfaceProfile {
+    pub adapter_id: String,
+    pub network_name: String,
+    pub profile: FirewallProfileKind,
+}
+
+impl InterfaceProfile {
+    #[must_use]
+    pub fn is_adapter(&self, adapter_name: &str) -> bool {
+        let strip = |value: &str| {
+            value
+                .trim_matches(|c| c == '{' || c == '}')
+                .to_ascii_lowercase()
+        };
+        strip(&self.adapter_id) == strip(adapter_name)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FirewallState {
+    pub current_profiles: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub com_rule_count: Option<u32>,
+    pub profiles: Vec<FirewallProfile>,
+    #[serde(default)]
+    pub interface_profiles: Vec<InterfaceProfile>,
+    pub rules: Vec<FirewallRule>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub errors: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NrptSource {
+    GroupPolicy,
+    Local,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NrptRule {
+    pub source: NrptSource,
+    pub key: String,
+    pub namespaces: Vec<String>,
+    pub servers: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_options: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DohInterfaceServer {
+    pub interface_guid: String,
+    pub server: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flags: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DohKnownServer {
+    pub server: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResolverConfig {
+    pub nrpt_rules: Vec<NrptRule>,
+    pub doh_interface_servers: Vec<DohInterfaceServer>,
+    pub doh_known_servers: Vec<DohKnownServer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doh_policy: Option<u32>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProxyConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub winhttp_access_type: Option<u32>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub winhttp_proxy: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub winhttp_bypass: String,
+    pub user_auto_detect: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub user_auto_config_url: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub user_proxy: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub user_bypass: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub errors: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostsEntry {
+    pub line: u32,
+    pub address: String,
+    pub names: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HostsFile {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_hash: Option<String>,
+    pub entries: Vec<HostsEntry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Configuration {
+    pub firewall: FirewallState,
+    pub resolver: ResolverConfig,
+    pub proxy: ProxyConfig,
+    pub hosts: HostsFile,
+}
+
+#[must_use]
+pub fn parse_hosts(text: &str) -> Vec<HostsEntry> {
+    let mut entries = Vec::new();
+    for (number, raw) in text.lines().enumerate() {
+        let content = raw.split('#').next().unwrap_or_default();
+        let mut fields = content.split_whitespace();
+        let Some(address) = fields.next() else {
+            continue;
+        };
+        let names: Vec<String> = fields.map(str::to_owned).collect();
+        if names.is_empty() {
+            continue;
+        }
+        entries.push(HostsEntry {
+            line: u32::try_from(number + 1).unwrap_or(u32::MAX),
+            address: address.to_owned(),
+            names,
+        });
+    }
+    entries
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hosts_parser_skips_hash_lines_and_keeps_aliases() {
+        let text =
+            "\u{23} sample\n127.0.0.1 localhost\n\n10.0.0.5 nas nas.lan \u{23} trailing\n::1\n";
+        let entries = parse_hosts(text);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[1].line, 4);
+        assert_eq!(
+            entries[1].names,
+            vec!["nas".to_owned(), "nas.lan".to_owned()]
+        );
+    }
+
+    #[test]
+    fn parses_registry_rule_strings() {
+        let text = "v2.33|Action=Allow|Active=TRUE|Dir=In|Protocol=6|LPort=22|RA4=198.0.0.0/255.192.0.0|RA4=203.0.113.0/255.255.255.0|Name=sshd (lab)|";
+        let rule = parse_firewall_rule("id-1", RuleStore::Local, text);
+        assert_eq!(rule.version, "v2.33");
+        assert_eq!(rule.action, FirewallAction::Allow);
+        assert_eq!(rule.direction, RuleDirection::Inbound);
+        assert!(rule.enabled);
+        assert_eq!(rule.protocol, 6);
+        assert_eq!(rule.local_ports, vec!["22".to_owned()]);
+        assert_eq!(rule.remote_addresses_v4.len(), 2);
+        assert!(rule.remote_addresses_v6.is_empty());
+        assert_eq!(rule.profiles, 0x7fff_ffff);
+        assert!(rule.unmodeled_fields.is_empty());
+    }
+
+    #[test]
+    fn package_family_and_profiles_are_captured() {
+        let text = "v2.33|Action=Allow|Active=TRUE|Dir=In|Profile=Domain|Profile=Private|Name=x|PFN=Microsoft.BingWeather_8wekyb3d8bbwe|LUOwn=S-1-5-21-1|Platform=2:6:2|Platform2=GTEQ|";
+        let rule = parse_firewall_rule("id-2", RuleStore::Local, text);
+        assert_eq!(rule.profiles, 3);
+        assert_eq!(rule.protocol, 256);
+        assert_eq!(rule.package_family, "Microsoft.BingWeather_8wekyb3d8bbwe");
+        assert!(rule.unmodeled_fields.is_empty());
+    }
+
+    #[test]
+    fn unknown_fields_are_kept_not_dropped() {
+        let rule = parse_firewall_rule(
+            "id-3",
+            RuleStore::GroupPolicy,
+            "v2.40|Action=Block|Dir=In|Active=TRUE|NewThing=1|LPort2_10=RPC|",
+        );
+        assert_eq!(rule.unmodeled_fields, vec!["NewThing".to_owned()]);
+        assert_eq!(rule.local_ports, vec!["RPC".to_owned()]);
+    }
+}

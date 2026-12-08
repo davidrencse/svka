@@ -1,13 +1,24 @@
+mod config;
 mod types;
 
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod ffi;
 
+#[cfg(windows)]
+#[allow(unsafe_code)]
+mod ffi_config;
+
+pub use config::{
+    Configuration, DohInterfaceServer, DohKnownServer, FirewallAction, FirewallProfile,
+    FirewallProfileKind, FirewallRule, FirewallState, HostsEntry, HostsFile, InterfaceProfile,
+    NrptRule, NrptSource, ProxyConfig, ResolverConfig, RuleDirection, RuleStore,
+    parse_firewall_rule, parse_hosts,
+};
 pub use types::{
-    Adapter, BootIdentity, Family, HostSnapshot, InterfaceMetric, Neighbor, NeighborState,
-    ProcessAccess, ProcessRecord, Route, TableFailure, TcpEndpoint, TcpState, UdpEndpoint,
-    UnicastAddress, format_physical_address,
+    Adapter, BootIdentity, Family, HostSnapshot, ImagePathSource, InterfaceMetric, Neighbor,
+    NeighborState, ProcessAccess, ProcessRecord, Route, TableFailure, TcpEndpoint, TcpState,
+    UdpEndpoint, UnicastAddress, dos_path_from_device, format_physical_address,
 };
 
 pub const COLLECTOR_ID: &str = "C-WIN-IPHLP";

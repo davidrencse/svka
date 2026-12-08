@@ -1,12 +1,14 @@
 use core::ffi::c_void;
 use core::mem::{offset_of, size_of};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::Instant;
 
+use windows::Wdk::System::SystemInformation::{NtQuerySystemInformation, SYSTEM_INFORMATION_CLASS};
+use windows::Win32::Foundation::UNICODE_STRING;
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_BUFFER_OVERFLOW, ERROR_INSUFFICIENT_BUFFER, FILETIME, HANDLE, HLOCAL,
-    LocalFree, NO_ERROR, WIN32_ERROR,
+    CloseHandle, ERROR_BUFFER_OVERFLOW, ERROR_INSUFFICIENT_BUFFER, ERROR_MORE_DATA, FILETIME,
+    HANDLE, HLOCAL, LocalFree, NO_ERROR, WIN32_ERROR,
 };
 use windows::Win32::NetworkManagement::IpHelper::{
     FreeMibTable, GAA_FLAG_INCLUDE_GATEWAYS, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_MULTICAST,
@@ -21,24 +23,31 @@ use windows::Win32::Networking::WinSock::{
     SOCKADDR_INET, SOCKET_ADDRESS,
 };
 use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
-use windows::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
+use windows::Win32::Security::{
+    GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenIsAppContainer, TokenUser,
+};
+use windows::Win32::Storage::FileSystem::QueryDosDeviceW;
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows::Win32::System::Registry::{
     HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
 };
+use windows::Win32::System::Services::{
+    CloseServiceHandle, ENUM_SERVICE_STATUS_PROCESSW, EnumServicesStatusExW, OpenSCManagerW,
+    SC_ENUM_PROCESS_INFO, SC_MANAGER_ENUMERATE_SERVICE, SERVICE_ACTIVE, SERVICE_WIN32,
+};
 use windows::Win32::System::SystemInformation::{GetSystemTimeAsFileTime, GetTickCount64};
 use windows::Win32::System::Threading::{
     GetProcessTimes, OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32,
     PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
-use windows::core::{PCWSTR, PWSTR, w};
+use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 
 use crate::types::{
-    Adapter, BootIdentity, Family, HostSnapshot, InterfaceMetric, Neighbor, NeighborState,
-    ProcessAccess, ProcessRecord, Route, TableFailure, TcpEndpoint, TcpState, UdpEndpoint,
-    UnicastAddress, format_physical_address,
+    Adapter, BootIdentity, Family, HostSnapshot, ImagePathSource, InterfaceMetric, Neighbor,
+    NeighborState, ProcessAccess, ProcessRecord, Route, TableFailure, TcpEndpoint, TcpState,
+    UdpEndpoint, UnicastAddress, dos_path_from_device, format_physical_address,
 };
 
 const MAX_ATTEMPTS: usize = 8;
@@ -622,7 +631,7 @@ fn creation_time(process: HANDLE) -> Result<u64, String> {
     Ok(filetime_value(created))
 }
 
-fn user_sid(process: HANDLE) -> Result<String, String> {
+fn token_identity(process: HANDLE) -> Result<(String, Option<bool>), String> {
     let mut token_raw = HANDLE::default();
     unsafe { OpenProcessToken(process, TOKEN_QUERY, &raw mut token_raw) }
         .map_err(|error| format!("user_sid: {}", error.code()))?;
@@ -647,7 +656,155 @@ fn user_sid(process: HANDLE) -> Result<String, String> {
         .map_err(|error| format!("user_sid: {}", error.code()))?;
     let sid = wide(text);
     let _ = unsafe { LocalFree(Some(HLOCAL(text.as_ptr().cast()))) };
-    Ok(sid)
+    let mut is_app_container: u32 = 0;
+    let size = u32::try_from(size_of::<u32>()).unwrap_or(4);
+    let app_container = unsafe {
+        GetTokenInformation(
+            token.0,
+            TokenIsAppContainer,
+            Some((&raw mut is_app_container).cast()),
+            size,
+            &raw mut needed,
+        )
+    }
+    .ok()
+    .map(|()| is_app_container != 0);
+    Ok((sid, app_container))
+}
+
+fn service_map() -> Option<BTreeMap<u32, Vec<String>>> {
+    let manager =
+        unsafe { OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_ENUMERATE_SERVICE) }
+            .ok()?;
+    let mut map: BTreeMap<u32, Vec<String>> = BTreeMap::new();
+    let mut resume: u32 = 0;
+    let mut complete = false;
+    for _ in 0..64 {
+        let mut buffer = AlignedBuffer::with_bytes(256 * 1024);
+        let length = buffer.len_bytes();
+        let bytes =
+            unsafe { core::slice::from_raw_parts_mut(buffer.as_mut_ptr().cast::<u8>(), length) };
+        let mut needed: u32 = 0;
+        let mut returned: u32 = 0;
+        let result = unsafe {
+            EnumServicesStatusExW(
+                manager,
+                SC_ENUM_PROCESS_INFO,
+                SERVICE_WIN32,
+                SERVICE_ACTIVE,
+                Some(bytes),
+                &raw mut needed,
+                &raw mut returned,
+                Some(&raw mut resume),
+                PCWSTR::null(),
+            )
+        };
+        let count = usize::try_from(returned)
+            .unwrap_or(0)
+            .min(length / size_of::<ENUM_SERVICE_STATUS_PROCESSW>());
+        for index in 0..count {
+            let pointer = buffer
+                .as_ptr()
+                .wrapping_add(index * size_of::<ENUM_SERVICE_STATUS_PROCESSW>());
+            let entry = unsafe {
+                pointer
+                    .cast::<ENUM_SERVICE_STATUS_PROCESSW>()
+                    .read_unaligned()
+            };
+            let pid = entry.ServiceStatusProcess.dwProcessId;
+            if pid != 0 {
+                map.entry(pid).or_default().push(wide(entry.lpServiceName));
+            }
+        }
+        match result {
+            Ok(()) => {
+                complete = true;
+                break;
+            }
+            Err(error) if error.code() == ERROR_MORE_DATA.to_hresult() => {}
+            Err(_) => break,
+        }
+    }
+    let _ = unsafe { CloseServiceHandle(manager) };
+    if !complete {
+        return None;
+    }
+    for names in map.values_mut() {
+        names.sort();
+    }
+    Some(map)
+}
+
+#[repr(C)]
+struct ProcessIdInformation {
+    process_id: HANDLE,
+    image_name: UNICODE_STRING,
+}
+
+const SYSTEM_PROCESS_ID_INFORMATION: SYSTEM_INFORMATION_CLASS = SYSTEM_INFORMATION_CLASS(88);
+
+fn kernel_image_path(pid: u32) -> Result<String, String> {
+    let mut buffer = vec![0u16; 32_767];
+    let mut information = ProcessIdInformation {
+        process_id: HANDLE(core::ptr::without_provenance_mut(
+            usize::try_from(pid).unwrap_or(0),
+        )),
+        image_name: UNICODE_STRING {
+            Length: 0,
+            MaximumLength: u16::try_from(buffer.len() * 2).unwrap_or(u16::MAX),
+            Buffer: PWSTR(buffer.as_mut_ptr()),
+        },
+    };
+    let size = u32::try_from(size_of::<ProcessIdInformation>()).unwrap_or(0);
+    let status = unsafe {
+        NtQuerySystemInformation(
+            SYSTEM_PROCESS_ID_INFORMATION,
+            (&raw mut information).cast(),
+            size,
+            core::ptr::null_mut(),
+        )
+    };
+    if status.is_err() {
+        return Err(format!("kernel_image_path: {:#010x}", status.0));
+    }
+    let length = usize::from(information.image_name.Length / 2).min(buffer.len());
+    Ok(String::from_utf16_lossy(&buffer[..length]))
+}
+
+fn device_map() -> Vec<(String, String)> {
+    let mut devices = Vec::new();
+    for letter in b'A'..=b'Z' {
+        let drive = format!("{}:", char::from(letter));
+        let mut target = vec![0u16; 1024];
+        let length = unsafe { QueryDosDeviceW(&HSTRING::from(drive.as_str()), Some(&mut target)) };
+        if length == 0 {
+            continue;
+        }
+        let end = target
+            .iter()
+            .position(|&unit| unit == 0)
+            .unwrap_or(target.len());
+        devices.push((String::from_utf16_lossy(&target[..end]), drive));
+    }
+    devices
+}
+
+fn kernel_fallback(record: &mut ProcessRecord, devices: &[(String, String)]) {
+    if record.image_path.is_some() || record.pid == 0 || record.pid == 4 {
+        return;
+    }
+    match kernel_image_path(record.pid) {
+        Ok(path) => match dos_path_from_device(&path, devices) {
+            Some(converted) => {
+                record.image_path = Some(converted);
+                record.image_path_source = Some(ImagePathSource::KernelProcessTable);
+            }
+            None => record
+                .access_failures
+                .push(format!("kernel_image_path: unmapped device path {path}")),
+        },
+        Err(reason) => record.access_failures.push(reason),
+    }
 }
 
 fn process_record(pid: u32, parent_pid: u32, executable_name: String) -> ProcessRecord {
@@ -656,8 +813,11 @@ fn process_record(pid: u32, parent_pid: u32, executable_name: String) -> Process
         parent_pid,
         executable_name,
         image_path: None,
+        image_path_source: None,
         creation_time_100ns: None,
         user_sid: None,
+        app_container: None,
+        services: None,
         access: ProcessAccess::Denied,
         access_failures: Vec::new(),
     };
@@ -680,6 +840,7 @@ fn process_record(pid: u32, parent_pid: u32, executable_name: String) -> Process
     match image_path(handle.0) {
         Ok(path) => {
             record.image_path = Some(path);
+            record.image_path_source = Some(ImagePathSource::ProcessHandle);
             successes += 1;
         }
         Err(reason) => record.access_failures.push(reason),
@@ -691,9 +852,10 @@ fn process_record(pid: u32, parent_pid: u32, executable_name: String) -> Process
         }
         Err(reason) => record.access_failures.push(reason),
     }
-    match user_sid(handle.0) {
-        Ok(sid) => {
+    match token_identity(handle.0) {
+        Ok((sid, app_container)) => {
             record.user_sid = Some(sid);
+            record.app_container = app_container;
             successes += 1;
         }
         Err(reason) => record.access_failures.push(reason),
@@ -708,9 +870,18 @@ fn process_record(pid: u32, parent_pid: u32, executable_name: String) -> Process
 
 fn collect_processes(referenced: &BTreeSet<u32>) -> Vec<ProcessRecord> {
     let entries = process_entries();
+    let services = service_map();
+    let devices = device_map();
     let mut records: Vec<ProcessRecord> = entries
         .into_iter()
-        .map(|(pid, parent_pid, name)| process_record(pid, parent_pid, name))
+        .map(|(pid, parent_pid, name)| {
+            let mut record = process_record(pid, parent_pid, name);
+            kernel_fallback(&mut record, &devices);
+            record.services = services
+                .as_ref()
+                .map(|map| map.get(&pid).cloned().unwrap_or_default());
+            record
+        })
         .collect();
     for pid in referenced {
         if !records.iter().any(|record| record.pid == *pid) {
@@ -719,8 +890,11 @@ fn collect_processes(referenced: &BTreeSet<u32>) -> Vec<ProcessRecord> {
                 parent_pid: 0,
                 executable_name: String::new(),
                 image_path: None,
+                image_path_source: None,
                 creation_time_100ns: None,
                 user_sid: None,
+                app_container: None,
+                services: None,
                 access: ProcessAccess::Exited,
                 access_failures: vec!["process_exited_during_scan".to_owned()],
             });
@@ -824,6 +998,7 @@ pub fn snapshot() -> HostSnapshot {
         udp,
         processes,
         failures,
+        configuration: crate::ffi_config::configuration(),
         elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
     }
 }

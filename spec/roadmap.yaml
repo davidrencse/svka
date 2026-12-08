@@ -14,12 +14,12 @@ milestones:
     objective: A repository in which specs are validated, gates run on Windows and Linux CI, and the two-VM laboratory can build T-HOME.
     depends_on: []
     tasks:
-      - {id: M0-T1, task: Owner review and acceptance of constitution, ontology, ADRs, and confirmation of UD-005, status: done, completed: 2026-12-08}
+      - {id: M0-T1, task: "Owner review and acceptance of constitution, ontology, ADRs, and confirmation of UD-005", status: done, completed: 2026-12-08}
       - {id: M0-T1b, task: Add LICENSE-MIT and LICENSE-APACHE verbatim from the SPDX license list and set license fields in every crate manifest}
-      - {id: M0-T2, task: Install and pin the Rust MSVC toolchain, workspace manifest, workspace lints, deny.toml, cargo-vet init}
-      - {id: M0-T3, task: xtask with gates G-FMT, G-NOCOMMENT, G-NOMD, G-SPEC, G-ONTOLOGY, G-CLIPPY, G-TEST, G-DENY and evidence bundle output}
+      - {id: M0-T2, task: "Install and pin the Rust MSVC toolchain, workspace manifest, workspace lints, deny.toml, cargo-vet init"}
+      - {id: M0-T3, task: "xtask with gates G-FMT, G-NOCOMMENT, G-NOMD, G-SPEC, G-ONTOLOGY, G-CLIPPY, G-TEST, G-DENY and evidence bundle output"}
       - {id: M0-T4, task: svka-model types for all schema defs with schema round-trip tests}
-      - {id: M0-T5, task: Laboratory runner tiers per ADR-0018 with svka-lab, T-HOME network namespaces on ubuntu-latest, replay into windows-latest}
+      - {id: M0-T5, task: "Laboratory runner tiers per ADR-0018 with svka-lab, T-HOME network namespaces on ubuntu-latest, replay into windows-latest"}
       - {id: M0-T6, task: CI workflows on windows-latest and ubuntu-latest}
     risks: [Laptop RAM for two VMs, availability of a Windows 11 guest image, nested virtualization unavailable in CI]
     deliverables: [Passing quick profile evidence bundle on Windows and Linux CI, laboratory builds T-HOME locally]
@@ -32,18 +32,18 @@ milestones:
     depends_on: [M0]
     components: [C-WIN-IPHLP, C-WIN-PROC, C-WIN-CONFIG, C-NORMALIZE, C-STATE, C-ASSERT, C-PATH, C-AN-SURFACE, C-FINDINGS, C-CLI]
     tasks:
-      - {id: M1-T1, task: IP Helper snapshot of adapters, addresses, routes, interface metrics, neighbors, status: done, completed: 2026-12-08, evidence: live test host_tables_are_populated}
+      - {id: M1-T1, task: "IP Helper snapshot of adapters, addresses, routes, interface metrics, neighbors", status: done, completed: 2026-12-08, evidence: live test host_tables_are_populated}
       - {id: M1-T2, task: TCP and UDP endpoint tables with owning PID for IPv4 and IPv6, status: done, completed: 2026-12-08, evidence: differential check against netstat matched 23 of 23 listening and 55 of 55 established sockets on the owner PC}
-      - {id: M1-T3, task: Process identity, image path, parent, user, service name, status: partial, updated: 2026-12-08, remaining: service names}
-      - {id: M1-T4, task: Firewall profiles and rules via COM, WFP filter count when elevated, NRPT, DoH settings, proxies, hosts file}
+      - {id: M1-T3, task: "Process identity, image path, parent, user, service name", status: done, completed: 2026-12-08, evidence: 268 of 272 processes on the owner PC carry an image path as a standard user with 151 taken from the kernel process table and service names from the service control manager}
+      - {id: M1-T4, task: "Firewall profiles and rules via COM, WFP filter count when elevated, NRPT, DoH settings, proxies, hosts file", status: partial, updated: 2026-12-08, rule_source: registry rule stores parsed in full because COM omits the package family restriction and the COM rule count is kept as a cross-check, evidence: 822 registry rules equal 822 COM rules on the owner PC, remaining: WFP filter count when elevated}
       - {id: M1-T5, task: Normalization with invariants and rejection codes}
       - {id: M1-T6, task: State model with entity identity derivation and snapshot}
       - {id: M1-T7, task: Assertion store with promotion rule enforcement}
       - {id: M1-T8, task: Local forwarding decision model for Windows routes with Find-NetRoute differential check}
-      - {id: M1-T9, task: Listening surface analyzer with bind-scope classification and firewall profile context}
-      - {id: M1-T10, task: Finding construction, ids, ordering, human and JSON renderers, explain}
+      - {id: M1-T9, task: Listening surface analyzer with bind-scope classification and firewall profile context, status: done, completed: 2026-12-08, evidence: svka listening evaluates each socket per connected interface with the profile Network List Manager assigns to it and states a reason for every unknown verdict}
+      - {id: M1-T10, task: "Finding construction, ids, ordering, human and JSON renderers, explain"}
       - {id: M1-T11, task: Event recording and replay format with fixtures from the laboratory and from CI runners}
-      - {id: M1-T12, task: CLI commands inspect, connections, routes, interfaces, listening, dns, firewall, findings, explain, health, replay}
+      - {id: M1-T12, task: "CLI commands inspect, connections, routes, interfaces, listening, dns, firewall, findings, explain, health, replay"}
     risks: [Access denied for protected processes, tables changing between API calls, boot id derivation]
     acceptance: [S-WIN-BASE-01, S-WIN-ATTR-01, G-REPLAY passes on all fixtures, standard-user run lists every socket and reports visibility limitations for processes it cannot inspect instead of omitting them, path model agrees with Find-NetRoute for 2000 generated destinations per topology]
     verification_commands: [cargo xtask verify --profile full, cargo xtask lab run S-WIN-BASE-01 S-WIN-ATTR-01]
