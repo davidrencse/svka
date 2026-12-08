@@ -108,14 +108,13 @@ pub struct FirewallRule {
     pub unmodeled_fields: Vec<String>,
 }
 
-const INFORMATIONAL_FIELDS: [&str; 9] = [
+const INFORMATIONAL_FIELDS: [&str; 8] = [
     "Name",
     "Desc",
     "EmbedCtxt",
     "Platform",
     "Platform2",
     "Defer",
-    "TTK",
     "ICMP4",
     "ICMP6",
 ];
@@ -215,7 +214,7 @@ pub fn parse_firewall_rule(id: &str, store: RuleStore, text: &str) -> FirewallRu
             "RMAuth" => rule.remote_machine_authorized = owned,
             _ if key == "LPort" || key.starts_with("LPort2_") => rule.local_ports.push(owned),
             _ if key == "RPort" || key.starts_with("RPort2_") => rule.remote_ports.push(owned),
-            _ if INFORMATIONAL_FIELDS.contains(&key) || key.starts_with("TTK2_") => {}
+            _ if INFORMATIONAL_FIELDS.contains(&key) => {}
             _ => rule.unmodeled_fields.push(key.to_owned()),
         }
     }
@@ -457,5 +456,21 @@ mod tests {
         );
         assert_eq!(absent.profiles, 0x7fff_ffff);
         assert!(absent.unmodeled_fields.is_empty());
+    }
+
+    #[test]
+    fn trust_tuple_keywords_make_a_rule_unmodeled() {
+        let rule = parse_firewall_rule(
+            "WiFiDirect-KM-Driver-In-TCP",
+            RuleStore::Local,
+            "v2.33|Action=Allow|Active=TRUE|Dir=In|Protocol=6|App=System|Name=@wlansvc.dll,-37378|Desc=@wlansvc.dll,-37890|EmbedCtxt=@wlansvc.dll,-36865|TTK2_27=WFDKmDriver|",
+        );
+        assert_eq!(rule.unmodeled_fields, vec!["TTK2_27".to_owned()]);
+        let legacy = parse_firewall_rule(
+            "r",
+            RuleStore::Local,
+            "v2.10|Action=Allow|Active=TRUE|Dir=In|Protocol=17|TTK=IPTLSIn|Name=x|",
+        );
+        assert_eq!(legacy.unmodeled_fields, vec!["TTK".to_owned()]);
     }
 }
