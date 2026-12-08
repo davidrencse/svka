@@ -18,7 +18,7 @@ pub use config::{
     Configuration, DohInterfaceServer, DohKnownServer, FirewallAction, FirewallProfile,
     FirewallProfileKind, FirewallRule, FirewallState, HostsEntry, HostsFile, InterfaceProfile,
     NrptRule, NrptSource, ProxyConfig, ResolverConfig, RuleDirection, RuleStore,
-    parse_firewall_rule, parse_hosts,
+    is_indirect_string, parse_firewall_rule, parse_hosts,
 };
 pub use types::{
     Adapter, BootIdentity, Family, HostSnapshot, ImagePathSource, InterfaceMetric, KernelRoute,

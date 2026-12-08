@@ -7,6 +7,8 @@ use svka_collect_windows::{
     DOCUMENTED_WINDOWS_WFP_PROVIDERS, WfpFilterRecord, WfpState, snapshot, wfp_filter_records,
 };
 
+const PROVIDER_CONTEXT: u32 = 0x4;
+
 const NETSH_SCRIPT: &str = r"
 $ErrorActionPreference = 'Stop'
 $path = '@PATH@'
@@ -98,6 +100,15 @@ fn inventory_lines(state: &WfpState) -> Vec<String> {
     lines
 }
 
+fn publish(report: &str) {
+    println!("{report}");
+    if let Some(directory) = std::env::var_os("SVKA_CAPTURE_DIR") {
+        let directory = std::path::PathBuf::from(directory);
+        std::fs::create_dir_all(&directory).expect("capture directory");
+        std::fs::write(directory.join("wfp-differential.txt"), report).expect("write report");
+    }
+}
+
 #[test]
 fn filter_enumeration_agrees_with_netsh_on_ci_runners() {
     if !on_ci() {
@@ -110,10 +121,20 @@ fn filter_enumeration_agrees_with_netsh_on_ci_runners() {
         .keys()
         .filter(|key| after.contains_key(*key))
         .collect();
-    let missing_from_netsh: Vec<&&String> = stable
+    let with_context = |key: &&&String| {
+        before
+            .get(key.as_str())
+            .is_some_and(|record| record.flags & PROVIDER_CONTEXT != 0)
+    };
+    let (omitted_with_context, missing_from_netsh): (Vec<&&String>, Vec<&&String>) = stable
         .iter()
         .filter(|key| !netsh.contains_key(key.as_str()))
-        .collect();
+        .partition(with_context);
+    let exported_with_context = stable
+        .iter()
+        .filter(with_context)
+        .filter(|key| netsh.contains_key(key.as_str()))
+        .count();
     let unseen_by_svka: Vec<&String> = netsh
         .keys()
         .filter(|key| !before.contains_key(*key) && !after.contains_key(*key))
@@ -136,7 +157,11 @@ fn filter_enumeration_agrees_with_netsh_on_ci_runners() {
             netsh.len()
         ),
         format!(
-            "stable filters absent from netsh: {}",
+            "netsh omitted {} filters that carry a provider context and exported {exported_with_context} others that do",
+            omitted_with_context.len()
+        ),
+        format!(
+            "stable filters without a provider context absent from netsh: {}",
             missing_from_netsh.len()
         ),
         format!(
@@ -174,12 +199,7 @@ fn filter_enumeration_agrees_with_netsh_on_ci_runners() {
     );
     lines.extend(inventory_lines(&state));
     let report = lines.join("\n");
-    println!("{report}");
-    if let Some(directory) = std::env::var_os("SVKA_CAPTURE_DIR") {
-        let directory = std::path::PathBuf::from(directory);
-        std::fs::create_dir_all(&directory).expect("capture directory");
-        std::fs::write(directory.join("wfp-differential.txt"), &report).expect("write report");
-    }
+    publish(&report);
     assert!(!stable.is_empty(), "no filters enumerated");
     assert!(
         matches!(state, WfpState::Collected(_)),
