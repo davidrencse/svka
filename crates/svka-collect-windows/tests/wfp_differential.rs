@@ -3,7 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;
 
-use svka_collect_windows::{WfpFilterRecord, WfpState, snapshot, wfp_filter_records};
+use svka_collect_windows::{
+    DOCUMENTED_WINDOWS_WFP_PROVIDERS, WfpFilterRecord, WfpState, snapshot, wfp_filter_records,
+};
 
 const NETSH_SCRIPT: &str = r"
 $ErrorActionPreference = 'Stop'
@@ -25,8 +27,14 @@ fn on_ci() -> bool {
 }
 
 fn normalize(value: &str) -> String {
+    let value = value.trim();
+    if let Some((key, _)) = DOCUMENTED_WINDOWS_WFP_PROVIDERS
+        .iter()
+        .find(|(_, name)| name.eq_ignore_ascii_case(value))
+    {
+        return (*key).to_owned();
+    }
     value
-        .trim()
         .trim_matches(|c| c == '{' || c == '}')
         .to_ascii_lowercase()
 }
@@ -62,10 +70,10 @@ fn netsh_filters() -> BTreeMap<String, Option<String>> {
         .collect()
 }
 
-fn keyed(records: Vec<WfpFilterRecord>) -> BTreeMap<String, Option<String>> {
+fn keyed(records: Vec<WfpFilterRecord>) -> BTreeMap<String, WfpFilterRecord> {
     records
         .into_iter()
-        .map(|record| (record.key, record.provider))
+        .map(|record| (record.key.clone(), record))
         .collect()
 }
 
@@ -113,7 +121,7 @@ fn filter_enumeration_agrees_with_netsh_on_ci_runners() {
     let provider_differences: Vec<String> = stable
         .iter()
         .filter_map(|key| {
-            let ours = before.get(key.as_str())?;
+            let ours = &before.get(key.as_str())?.provider;
             let theirs = netsh.get(key.as_str())?;
             (ours != theirs).then(|| format!("{key}: svka {ours:?} netsh {theirs:?}"))
         })
@@ -143,8 +151,14 @@ fn filter_enumeration_agrees_with_netsh_on_ci_runners() {
     lines.extend(
         missing_from_netsh
             .iter()
-            .take(10)
-            .map(|key| format!("    absent from netsh {key}")),
+            .take(40)
+            .filter_map(|key| before.get(key.as_str()))
+            .map(|record| {
+                format!(
+                    "    absent from netsh {} provider {:?} layer {} flags {:#x} name {:?}",
+                    record.key, record.provider, record.layer, record.flags, record.name
+                )
+            }),
     );
     lines.extend(
         unseen_by_svka

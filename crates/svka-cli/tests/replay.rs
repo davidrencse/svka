@@ -371,14 +371,23 @@ fn filtering_platform_inventory_and_its_absence_are_reported() {
                 svka_collect_windows::WfpFilterRecord {
                     key: "f1".to_owned(),
                     provider: Some("decc16ca-3f33-4346-be1e-8fb4ae0f3d62".to_owned()),
+                    layer: String::new(),
+                    flags: 0,
+                    name: String::new(),
                 },
                 svka_collect_windows::WfpFilterRecord {
                     key: "f2".to_owned(),
                     provider: Some("0aa1b2c3-0000-4000-8000-000000000001".to_owned()),
+                    layer: String::new(),
+                    flags: 0,
+                    name: String::new(),
                 },
                 svka_collect_windows::WfpFilterRecord {
                     key: "f3".to_owned(),
                     provider: None,
+                    layer: String::new(),
+                    flags: 0,
+                    name: String::new(),
                 },
             ],
             &[svka_collect_windows::WfpProviderRecord {

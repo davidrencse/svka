@@ -125,6 +125,9 @@ fn filters(engine: &Engine) -> Result<Vec<WfpFilterRecord>, WfpError> {
             records.push(WfpFilterRecord {
                 key: format_guid(&filter.filterKey),
                 provider,
+                layer: format_guid(&filter.layerKey),
+                flags: filter.flags.0,
+                name: wide(filter.displayData.name),
             });
         }
         release(&mut entries);

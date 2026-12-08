@@ -109,6 +109,9 @@ impl WfpState {
 pub struct WfpFilterRecord {
     pub key: String,
     pub provider: Option<String>,
+    pub layer: String,
+    pub flags: u32,
+    pub name: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -163,6 +166,9 @@ mod tests {
         WfpFilterRecord {
             key: key.to_owned(),
             provider: provider.map(str::to_owned),
+            layer: String::new(),
+            flags: 0,
+            name: String::new(),
         }
     }
 
