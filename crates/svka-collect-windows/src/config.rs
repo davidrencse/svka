@@ -169,24 +169,25 @@ pub fn parse_firewall_rule(id: &str, store: RuleStore, text: &str) -> FirewallRu
             continue;
         };
         let owned = value.to_owned();
-        match key {
-            "Action" => {
-                rule.action = match value {
-                    "Allow" => FirewallAction::Allow,
-                    "Block" => FirewallAction::Block,
+        let lower = key.to_ascii_lowercase();
+        match lower.as_str() {
+            "action" => {
+                rule.action = match value.to_ascii_lowercase().as_str() {
+                    "allow" => FirewallAction::Allow,
+                    "block" => FirewallAction::Block,
                     _ => FirewallAction::Unknown,
                 };
             }
-            "Active" => rule.enabled = value.eq_ignore_ascii_case("TRUE"),
-            "Dir" => {
-                rule.direction = match value {
-                    "In" => RuleDirection::Inbound,
-                    "Out" => RuleDirection::Outbound,
+            "active" => rule.enabled = value.eq_ignore_ascii_case("TRUE"),
+            "dir" => {
+                rule.direction = match value.to_ascii_lowercase().as_str() {
+                    "in" => RuleDirection::Inbound,
+                    "out" => RuleDirection::Outbound,
                     _ => RuleDirection::Unknown,
                 };
             }
-            "Protocol" => rule.protocol = value.parse().unwrap_or(-1),
-            "Profile" => match profile_mask(value) {
+            "protocol" => rule.protocol = value.parse().unwrap_or(-1),
+            "profile" => match profile_mask(value) {
                 0 => {
                     if !rule.unmodeled_fields.iter().any(|field| field == "Profile") {
                         rule.unmodeled_fields.push("Profile".to_owned());
@@ -194,27 +195,29 @@ pub fn parse_firewall_rule(id: &str, store: RuleStore, text: &str) -> FirewallRu
                 }
                 mask => rule.profiles |= mask,
             },
-            "Name" => rule.name = owned,
-            "EmbedCtxt" => rule.grouping = owned,
-            "App" => rule.application = owned,
-            "Svc" => rule.service = owned,
-            "LA4" => rule.local_addresses_v4.push(owned),
-            "LA6" => rule.local_addresses_v6.push(owned),
-            "RA4" => rule.remote_addresses_v4.push(owned),
-            "RA6" => rule.remote_addresses_v6.push(owned),
-            "RA42" | "RA62" => rule.remote_address_keywords.push(owned),
-            "IFType" => rule.interface_types.push(owned),
-            "If" => rule.interfaces.push(owned),
-            "Edge" => rule.edge_traversal = value.eq_ignore_ascii_case("TRUE"),
-            "AppPkgId" => rule.app_package = owned,
-            "PFN" => rule.package_family = owned,
-            "LUOwn" => rule.local_user_owner = owned,
-            "LUAuth" => rule.local_user_authorized = owned,
-            "RUAuth" => rule.remote_user_authorized = owned,
-            "RMAuth" => rule.remote_machine_authorized = owned,
-            _ if key == "LPort" || key.starts_with("LPort2_") => rule.local_ports.push(owned),
-            _ if key == "RPort" || key.starts_with("RPort2_") => rule.remote_ports.push(owned),
-            _ if INFORMATIONAL_FIELDS.contains(&key) => {}
+            "name" => rule.name = owned,
+            "embedctxt" => rule.grouping = owned,
+            "app" => rule.application = owned,
+            "svc" => rule.service = owned,
+            "la4" => rule.local_addresses_v4.push(owned),
+            "la6" => rule.local_addresses_v6.push(owned),
+            "ra4" => rule.remote_addresses_v4.push(owned),
+            "ra6" => rule.remote_addresses_v6.push(owned),
+            "ra42" | "ra62" => rule.remote_address_keywords.push(owned),
+            "iftype" => rule.interface_types.push(owned),
+            "if" => rule.interfaces.push(owned),
+            "edge" => rule.edge_traversal = value.eq_ignore_ascii_case("TRUE"),
+            "apppkgid" => rule.app_package = owned,
+            "pfn" => rule.package_family = owned,
+            "luown" => rule.local_user_owner = owned,
+            "luauth" => rule.local_user_authorized = owned,
+            "ruauth" => rule.remote_user_authorized = owned,
+            "rmauth" => rule.remote_machine_authorized = owned,
+            _ if lower == "lport" || lower.starts_with("lport2_") => rule.local_ports.push(owned),
+            _ if lower == "rport" || lower.starts_with("rport2_") => rule.remote_ports.push(owned),
+            _ if INFORMATIONAL_FIELDS
+                .iter()
+                .any(|field| field.eq_ignore_ascii_case(key)) => {}
             _ => rule.unmodeled_fields.push(key.to_owned()),
         }
     }
@@ -472,5 +475,30 @@ mod tests {
             "v2.10|Action=Allow|Active=TRUE|Dir=In|Protocol=17|TTK=IPTLSIn|Name=x|",
         );
         assert_eq!(legacy.unmodeled_fields, vec!["TTK".to_owned()]);
+    }
+
+    #[test]
+    fn field_names_and_values_are_case_insensitive() {
+        let rule = parse_firewall_rule(
+            "hns",
+            RuleStore::Local,
+            "v2.27|Action=Allow|Active=TRUE|Dir=In|Protocol=17|LPort=53|IF={E34EECA8-072B-4D09-B6B9-9EE332764555}|Name=HNS DNS|Desc=HNS DNS|",
+        );
+        assert_eq!(
+            rule.interfaces,
+            vec!["{E34EECA8-072B-4D09-B6B9-9EE332764555}".to_owned()]
+        );
+        assert!(rule.unmodeled_fields.is_empty());
+        let shouting = parse_firewall_rule(
+            "x",
+            RuleStore::Local,
+            "v2.33|ACTION=block|ACTIVE=true|DIR=in|PROTOCOL=6|LPORT=80|lport2_10=81|PROFILE=public|NAME=x|",
+        );
+        assert_eq!(shouting.action, FirewallAction::Block);
+        assert!(shouting.enabled);
+        assert_eq!(shouting.direction, RuleDirection::Inbound);
+        assert_eq!(shouting.local_ports, vec!["80".to_owned(), "81".to_owned()]);
+        assert_eq!(shouting.profiles, 4);
+        assert!(shouting.unmodeled_fields.is_empty());
     }
 }
