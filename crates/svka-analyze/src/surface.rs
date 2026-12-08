@@ -79,6 +79,31 @@ pub struct InboundRule {
     pub unmodeled_fields: Vec<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InterfaceKind {
+    Lan,
+    Wireless,
+    RemoteAccess,
+}
+
+impl InterfaceKind {
+    fn named(self, value: &str) -> bool {
+        let value = value.trim().to_ascii_lowercase();
+        match self {
+            Self::Lan => value == "lan" || value == "wired",
+            Self::Wireless => value == "wireless",
+            Self::RemoteAccess => value == "remoteaccess" || value == "ras",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IngressInterface {
+    pub id: Option<String>,
+    pub kind: Option<InterfaceKind>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProfilePolicy {
     pub name: String,
@@ -86,6 +111,8 @@ pub struct ProfilePolicy {
     pub enabled: bool,
     pub block_all_inbound: bool,
     pub default_inbound_allow: bool,
+    #[serde(default)]
+    pub interface: IngressInterface,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -436,7 +463,44 @@ fn rule_match(
         .and(plain_match(&rule.local_user_authorized))
         .and(family_match(&rule.remote_addresses, local))
         .and(address_match(&rule.local_addresses, local))
+        .and(interface_match(rule, &profile.interface))
         .and(modeled)
+}
+
+fn interface_match(rule: &InboundRule, ingress: &IngressInterface) -> Match {
+    let by_id = if rule.interfaces.is_empty() {
+        Match::Yes
+    } else {
+        match &ingress.id {
+            Some(id)
+                if rule
+                    .interfaces
+                    .iter()
+                    .any(|item| item.eq_ignore_ascii_case(id)) =>
+            {
+                Match::Yes
+            }
+            Some(_) => Match::No,
+            None => Match::Unknown,
+        }
+    };
+    let kinds: Vec<&str> = rule
+        .interface_types
+        .iter()
+        .flat_map(|item| item.split(','))
+        .map(str::trim)
+        .filter(|item| !item.is_empty() && !item.eq_ignore_ascii_case("all"))
+        .collect();
+    let by_kind = if kinds.is_empty() {
+        Match::Yes
+    } else {
+        match ingress.kind {
+            Some(kind) if kinds.iter().any(|item| kind.named(item)) => Match::Yes,
+            Some(_) => Match::No,
+            None => Match::Unknown,
+        }
+    };
+    by_id.and(by_kind)
 }
 
 fn scope_of(rule: &InboundRule, local: &IpAddr) -> Option<String> {
@@ -446,24 +510,6 @@ fn scope_of(rule: &InboundRule, local: &IpAddr) -> Option<String> {
     }
     if !rule.remote_authorized.trim().is_empty() {
         limits.push("authenticated peers only".to_owned());
-    }
-    let interface_types: Vec<&String> = rule
-        .interface_types
-        .iter()
-        .filter(|kind| !kind.eq_ignore_ascii_case("all"))
-        .collect();
-    if !interface_types.is_empty() {
-        limits.push(format!(
-            "interfaces {}",
-            interface_types
-                .iter()
-                .map(|kind| kind.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        ));
-    }
-    if !rule.interfaces.is_empty() {
-        limits.push("specific interfaces".to_owned());
     }
     (!limits.is_empty()).then(|| limits.join(" "))
 }
@@ -583,6 +629,7 @@ mod tests {
             enabled: true,
             block_all_inbound: false,
             default_inbound_allow: false,
+            interface: IngressInterface::default(),
         }
     }
 
@@ -924,6 +971,71 @@ mod tests {
                 &profile(),
                 &[no_profile, allow]
             ),
+            Reachability::Unknown { .. }
+        ));
+    }
+
+    #[test]
+    fn interface_scoped_rules_apply_only_on_their_interface() {
+        let mut container = rule("hns dns", RuleAction::Allow, "22");
+        container.interfaces = vec!["{E34EECA8-072B-4D09-B6B9-9EE332764555}".to_owned()];
+        let rules = [container];
+        let local = local_of(&listener(22));
+        let mut nat = profile();
+        nat.interface = IngressInterface {
+            id: Some("{e34eeca8-072b-4d09-b6b9-9ee332764555}".to_owned()),
+            kind: Some(InterfaceKind::Lan),
+        };
+        let mut ethernet = profile();
+        ethernet.interface = IngressInterface {
+            id: Some("{66E26F5C-5071-4A4B-BE8D-65A9F1E782F3}".to_owned()),
+            kind: Some(InterfaceKind::Lan),
+        };
+        assert!(matches!(
+            evaluate(&listener(22), &local, &nat, &rules),
+            Reachability::AllowedFromAnywhere { .. }
+        ));
+        assert_eq!(
+            evaluate(&listener(22), &local, &ethernet, &rules),
+            Reachability::BlockedByDefault
+        );
+        assert!(matches!(
+            evaluate(&listener(22), &local, &profile(), &rules),
+            Reachability::Unknown { .. }
+        ));
+    }
+
+    #[test]
+    fn interface_type_rules_match_the_ingress_kind() {
+        let mut wireless_only = rule("wifi", RuleAction::Allow, "22");
+        wireless_only.interface_types = vec!["Wireless".to_owned()];
+        let rules = [wireless_only];
+        let local = local_of(&listener(22));
+        let mut wired = profile();
+        wired.interface = IngressInterface {
+            id: Some("{A}".to_owned()),
+            kind: Some(InterfaceKind::Lan),
+        };
+        let mut wifi = profile();
+        wifi.interface = IngressInterface {
+            id: Some("{B}".to_owned()),
+            kind: Some(InterfaceKind::Wireless),
+        };
+        let mut tunnel = profile();
+        tunnel.interface = IngressInterface {
+            id: Some("{C}".to_owned()),
+            kind: None,
+        };
+        assert_eq!(
+            evaluate(&listener(22), &local, &wired, &rules),
+            Reachability::BlockedByDefault
+        );
+        assert!(matches!(
+            evaluate(&listener(22), &local, &wifi, &rules),
+            Reachability::AllowedFromAnywhere { .. }
+        ));
+        assert!(matches!(
+            evaluate(&listener(22), &local, &tunnel, &rules),
             Reachability::Unknown { .. }
         ));
     }

@@ -2,7 +2,8 @@ use std::collections::BTreeMap;
 use std::net::IpAddr;
 
 use svka_analyze::surface::{
-    AddressSet, InboundRule, Listener, ProfilePolicy, Reachability, RuleAction, Transport, evaluate,
+    AddressSet, InboundRule, IngressInterface, InterfaceKind, Listener, ProfilePolicy,
+    Reachability, RuleAction, Transport, evaluate,
 };
 use svka_collect_windows::{
     FirewallAction, FirewallProfileKind, HostSnapshot, ProcessRecord, RuleDirection, TcpState,
@@ -96,7 +97,21 @@ fn profile_policy(snapshot: &HostSnapshot, kind: FirewallProfileKind) -> Option<
             enabled: profile.enabled,
             block_all_inbound: profile.block_all_inbound,
             default_inbound_allow: profile.default_inbound == FirewallAction::Allow,
+            interface: IngressInterface::default(),
         })
+}
+
+const IF_TYPE_ETHERNET: u32 = 6;
+const IF_TYPE_PPP: u32 = 23;
+const IF_TYPE_WIRELESS: u32 = 71;
+
+const fn interface_kind(if_type: u32) -> Option<InterfaceKind> {
+    match if_type {
+        IF_TYPE_ETHERNET => Some(InterfaceKind::Lan),
+        IF_TYPE_WIRELESS => Some(InterfaceKind::Wireless),
+        IF_TYPE_PPP => Some(InterfaceKind::RemoteAccess),
+        _ => None,
+    }
 }
 
 pub struct Ingress {
@@ -132,7 +147,15 @@ pub fn ingress_points(snapshot: &HostSnapshot) -> Vec<Ingress> {
                 .iter()
                 .find(|profile| profile.is_adapter(&adapter.adapter_name))
                 .map(|profile| profile.profile);
-            let profile = kind.and_then(|kind| profile_policy(snapshot, kind));
+            let profile = kind
+                .and_then(|kind| profile_policy(snapshot, kind))
+                .map(|mut policy| {
+                    policy.interface = IngressInterface {
+                        id: Some(adapter.adapter_name.clone()),
+                        kind: interface_kind(adapter.if_type),
+                    };
+                    policy
+                });
             let label = match &profile {
                 Some(profile) => format!("{} ({})", adapter.friendly_name, profile.name),
                 None => format!("{} (no network profile)", adapter.friendly_name),
