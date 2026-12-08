@@ -1,5 +1,6 @@
 use core::ffi::c_void;
 use core::mem::ManuallyDrop;
+use std::collections::BTreeMap;
 
 use windows::Win32::Foundation::{
     ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS, GlobalFree, HGLOBAL, NO_ERROR, VARIANT_BOOL,
@@ -27,12 +28,14 @@ use windows::Win32::System::Registry::{
     RegOpenKeyExW,
 };
 use windows::Win32::System::Variant::{VARIANT, VT_DISPATCH};
+use windows::Win32::UI::Shell::SHLoadIndirectString;
 use windows::core::{HSTRING, Interface, PCWSTR, PWSTR};
 
 use crate::config::{
     Configuration, DohInterfaceServer, DohKnownServer, FirewallAction, FirewallProfile,
     FirewallProfileKind, FirewallRule, FirewallState, HostsFile, InterfaceProfile, NrptRule,
-    NrptSource, ProxyConfig, ResolverConfig, RuleStore, parse_firewall_rule, parse_hosts,
+    NrptSource, ProxyConfig, ResolverConfig, RuleStore, is_indirect_string, parse_firewall_rule,
+    parse_hosts,
 };
 
 const DNSCACHE: &str = "SYSTEM\\CurrentControlSet\\Services\\Dnscache";
@@ -170,6 +173,49 @@ fn interface_profiles(errors: &mut Vec<String>) -> Vec<InterfaceProfile> {
     output
 }
 
+fn load_indirect(value: &str) -> Option<String> {
+    let source = HSTRING::from(value);
+    let mut buffer = vec![0u16; 2048];
+    unsafe { SHLoadIndirectString(&source, &mut buffer, None) }.ok()?;
+    let length = buffer
+        .iter()
+        .position(|unit| *unit == 0)
+        .unwrap_or(buffer.len());
+    let text = String::from_utf16_lossy(&buffer[..length]);
+    (!text.is_empty() && text != value).then_some(text)
+}
+
+fn resolve_names(rules: &mut [FirewallRule], errors: &mut Vec<String>) {
+    let mut cache: BTreeMap<String, Option<String>> = BTreeMap::new();
+    let mut resolve = |value: &str| -> Option<Option<String>> {
+        if !is_indirect_string(value) {
+            return None;
+        }
+        Some(
+            cache
+                .entry(value.to_owned())
+                .or_insert_with(|| load_indirect(value))
+                .clone(),
+        )
+    };
+    let mut unresolved = 0usize;
+    for rule in rules.iter_mut() {
+        match resolve(&rule.name) {
+            Some(Some(text)) => rule.display_name = text,
+            Some(None) => unresolved += 1,
+            None => {}
+        }
+        if let Some(Some(text)) = resolve(&rule.grouping) {
+            rule.display_grouping = text;
+        }
+    }
+    if unresolved > 0 {
+        errors.push(format!(
+            "names: {unresolved} rules have indirect names that Windows could not resolve, shown as stored"
+        ));
+    }
+}
+
 fn firewall() -> FirewallState {
     let _apartment = ComApartment::enter();
     let mut state = FirewallState::default();
@@ -201,6 +247,7 @@ fn firewall() -> FirewallState {
         RuleStore::GroupPolicy,
     ));
     rules.sort_by(|left, right| left.id.cmp(&right.id));
+    resolve_names(&mut rules, &mut state.errors);
     if let Some(count) = state.com_rule_count
         && usize::try_from(count).ok() != Some(rules.len())
     {

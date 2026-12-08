@@ -31,7 +31,7 @@ fn inbound_rules(snapshot: &HostSnapshot) -> Vec<InboundRule> {
                 FirewallAction::Unknown => return None,
             };
             Some(InboundRule {
-                name: rule.name.clone(),
+                name: rule.label().to_owned(),
                 action,
                 profiles: rule.profiles,
                 protocol: rule.protocol,

@@ -22,6 +22,8 @@ $output = foreach ($rule in $rules) {
   $id = $rule.Name
   [pscustomobject]@{
     id = $id
+    display_name = [string]$rule.DisplayName
+    display_group = [string]$rule.DisplayGroup
     profile = [int]$rule.Profile
     primary = [string]$rule.PrimaryStatus
     enforcement = ($rule.EnforcementStatus | ForEach-Object { [string]$_ }) -join ','
@@ -198,6 +200,25 @@ fn definite(rule: &FirewallRule) -> bool {
         && rule.local_ports.iter().all(numeric)
 }
 
+fn compare_names(rule: &FirewallRule, active: &Value) -> Vec<(&'static str, String)> {
+    let mut differences = Vec::new();
+    let windows_name = text(active, "display_name");
+    if rule.label() != windows_name {
+        differences.push((
+            "display_name",
+            format!("svka {:?} windows {windows_name:?}", rule.label()),
+        ));
+    }
+    let windows_group = text(active, "display_group");
+    if rule.group_label() != windows_group {
+        differences.push((
+            "display_group",
+            format!("svka {:?} windows {windows_group:?}", rule.group_label()),
+        ));
+    }
+    differences
+}
+
 fn compare(rule: &FirewallRule, active: &Value) -> Vec<(&'static str, String)> {
     let mut differences = Vec::new();
     let windows_profile = profile_bits(active.get("profile").and_then(Value::as_i64).unwrap_or(0));
@@ -340,7 +361,8 @@ fn firewall_rule_parse_agrees_with_the_active_store_on_ci_runners() {
             continue;
         };
         compared += 1;
-        let differences = compare(rule, windows);
+        let mut differences = compare(rule, windows);
+        differences.extend(compare_names(rule, windows));
         if !differences.is_empty() {
             lines.push(format!(
                 "registry {}: {}",

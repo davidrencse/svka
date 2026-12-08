@@ -65,7 +65,11 @@ pub struct FirewallRule {
     pub version: String,
     pub name: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub display_name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub grouping: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub display_grouping: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub application: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -139,7 +143,9 @@ pub fn parse_firewall_rule(id: &str, store: RuleStore, text: &str) -> FirewallRu
         store,
         version,
         name: String::new(),
+        display_name: String::new(),
         grouping: String::new(),
+        display_grouping: String::new(),
         application: String::new(),
         service: String::new(),
         protocol: 256,
@@ -247,6 +253,31 @@ impl InterfaceProfile {
         };
         strip(&self.adapter_id) == strip(adapter_name)
     }
+}
+
+impl FirewallRule {
+    #[must_use]
+    pub fn label(&self) -> &str {
+        if self.display_name.is_empty() {
+            &self.name
+        } else {
+            &self.display_name
+        }
+    }
+
+    #[must_use]
+    pub fn group_label(&self) -> &str {
+        if self.display_grouping.is_empty() {
+            &self.grouping
+        } else {
+            &self.display_grouping
+        }
+    }
+}
+
+#[must_use]
+pub fn is_indirect_string(value: &str) -> bool {
+    value.starts_with('@')
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -397,6 +428,20 @@ mod tests {
             entries[1].names,
             vec!["nas".to_owned(), "nas.lan".to_owned()]
         );
+    }
+
+    #[test]
+    fn labels_prefer_resolved_names_and_fall_back_to_stored_ones() {
+        let text = "v2.33|Action=Allow|Active=TRUE|Dir=In|Name=@FirewallAPI.dll,-28775|EmbedCtxt=@FirewallAPI.dll,-28752|";
+        let mut rule = parse_firewall_rule("id-names", RuleStore::Local, text);
+        assert!(is_indirect_string(&rule.name));
+        assert_eq!(rule.label(), "@FirewallAPI.dll,-28775");
+        assert_eq!(rule.group_label(), "@FirewallAPI.dll,-28752");
+        rule.display_name = "Remote Desktop - User Mode (TCP-In)".to_owned();
+        rule.display_grouping = "Remote Desktop".to_owned();
+        assert_eq!(rule.label(), "Remote Desktop - User Mode (TCP-In)");
+        assert_eq!(rule.group_label(), "Remote Desktop");
+        assert!(!is_indirect_string(rule.label()));
     }
 
     #[test]
