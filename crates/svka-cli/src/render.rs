@@ -9,7 +9,7 @@ use svka_collect_windows::{
     Family, FirewallAction, HostSnapshot, ProcessAccess, ProcessRecord, RuleDirection, TcpState,
 };
 
-fn table(headers: &[&str], rows: &[Vec<String>]) -> String {
+pub fn table(headers: &[&str], rows: &[Vec<String>]) -> String {
     let mut widths: Vec<usize> = headers
         .iter()
         .map(|header| header.chars().count())

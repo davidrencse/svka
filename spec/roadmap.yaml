@@ -41,9 +41,9 @@ milestones:
       - {id: M1-T7, task: Assertion store with promotion rule enforcement}
       - {id: M1-T8, task: Local forwarding decision model for Windows routes with Find-NetRoute differential check}
       - {id: M1-T9, task: Listening surface analyzer with bind-scope classification and firewall profile context, status: done, completed: 2026-12-08, evidence: svka listening evaluates each socket per connected interface with the profile Network List Manager assigns to it and states a reason for every unknown verdict}
-      - {id: M1-T10, task: "Finding construction, ids, ordering, human and JSON renderers, explain"}
-      - {id: M1-T11, task: Event recording and replay format with fixtures from the laboratory and from CI runners}
-      - {id: M1-T12, task: "CLI commands inspect, connections, routes, interfaces, listening, dns, firewall, findings, explain, health, replay"}
+      - {id: M1-T10, task: "Finding construction, ids, ordering, human and JSON renderers, explain", status: done, completed: 2026-12-08, detections: [D-SURF-01, D-PROXY-01, D-CFG-01], note: D-PROXY-01 and D-CFG-01 table-based indicators were brought forward from M3 and M2 because they need only snapshot data, evidence: crates/svka-cli/tests/replay.rs}
+      - {id: M1-T11, task: Event recording and replay format with fixtures from the laboratory and from CI runners, status: partial, updated: 2026-12-08, done: snapshot recording and replay through svka snapshot and svka replay with synthetic fixtures, remaining: event stream recording and fixtures captured on laboratory and CI runners}
+      - {id: M1-T12, task: "CLI commands inspect, connections, routes, interfaces, listening, dns, firewall, findings, explain, health, replay", status: done, completed: 2026-12-08, evidence: crates/svka-cli/tests/replay.rs runs the binary on replayed snapshots}
     risks: [Access denied for protected processes, tables changing between API calls, boot id derivation]
     acceptance: [S-WIN-BASE-01, S-WIN-ATTR-01, G-REPLAY passes on all fixtures, standard-user run lists every socket and reports visibility limitations for processes it cannot inspect instead of omitting them, path model agrees with Find-NetRoute for 2000 generated destinations per topology]
     verification_commands: [cargo xtask verify --profile full, cargo xtask lab run S-WIN-BASE-01 S-WIN-ATTR-01]

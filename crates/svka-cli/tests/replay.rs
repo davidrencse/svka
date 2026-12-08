@@ -1,0 +1,368 @@
+use std::net::IpAddr;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde_json::Value;
+use svka_collect_windows::{
+    Adapter, BootIdentity, Configuration, Family, FirewallAction, FirewallProfile,
+    FirewallProfileKind, HostSnapshot, InterfaceProfile, ProcessAccess, ProcessRecord, RuleStore,
+    TcpEndpoint, TcpState, UdpEndpoint, UnicastAddress, parse_firewall_rule,
+};
+
+const ETHERNET_ID: &str = "{11111111-2222-3333-4444-555555555555}";
+
+fn address(text: &str) -> IpAddr {
+    text.parse().expect("fixture address")
+}
+
+fn adapter(name: &str, id: &str, if_type: u32, addresses: &[(&str, u8)]) -> Adapter {
+    Adapter {
+        if_index: if_type,
+        ipv6_if_index: if_type,
+        luid: u64::from(if_type),
+        adapter_name: id.to_owned(),
+        friendly_name: name.to_owned(),
+        description: name.to_owned(),
+        dns_suffix: String::new(),
+        if_type,
+        tunnel_type: 0,
+        oper_status: 1,
+        mtu: 1500,
+        physical_address: String::new(),
+        unicast: addresses
+            .iter()
+            .map(|(text, prefix_length)| UnicastAddress {
+                address: address(text),
+                prefix_length: *prefix_length,
+            })
+            .collect(),
+        gateways: Vec::new(),
+        dns_servers: vec![address("192.168.1.1")],
+        dhcpv4_server: None,
+        ipv4_metric: 25,
+        ipv6_metric: 25,
+        transmit_link_speed: 0,
+        receive_link_speed: 0,
+    }
+}
+
+fn listen(local: &str, port: u16, pid: u32) -> TcpEndpoint {
+    TcpEndpoint {
+        family: Family::Ipv4,
+        local_address: address(local),
+        local_port: port,
+        local_scope_id: None,
+        remote_address: address("0.0.0.0"),
+        remote_port: 0,
+        state: TcpState::Listen,
+        pid,
+    }
+}
+
+fn process(pid: u32, name: &str, path: &str) -> ProcessRecord {
+    ProcessRecord {
+        pid,
+        parent_pid: 1,
+        executable_name: name.to_owned(),
+        image_path: Some(path.to_owned()),
+        image_path_source: None,
+        creation_time_100ns: Some(1),
+        user_sid: Some("S-1-5-18".to_owned()),
+        app_container: Some(false),
+        services: Some(Vec::new()),
+        access: ProcessAccess::Full,
+        access_failures: Vec::new(),
+    }
+}
+
+fn fixture() -> HostSnapshot {
+    let mut configuration = Configuration::default();
+    configuration.proxy.user_auto_detect = true;
+    let firewall = &mut configuration.firewall;
+    firewall.current_profiles = 4;
+    for kind in FirewallProfileKind::ALL {
+        firewall.profiles.push(FirewallProfile {
+            profile: kind,
+            active: kind == FirewallProfileKind::Public,
+            enabled: true,
+            block_all_inbound: false,
+            default_inbound: FirewallAction::Block,
+            default_outbound: FirewallAction::Allow,
+        });
+    }
+    firewall.interface_profiles.push(InterfaceProfile {
+        adapter_id: ETHERNET_ID.to_owned(),
+        network_name: "Network".to_owned(),
+        profile: FirewallProfileKind::Public,
+    });
+    firewall.rules = vec![
+        parse_firewall_rule(
+            "{rule-ssh}",
+            RuleStore::Local,
+            r"v2.33|Action=Allow|Active=TRUE|Dir=In|Protocol=6|LPort=22|App=C:\Windows\System32\OpenSSH\sshd.exe|RA4=192.168.1.0/255.255.255.0|Name=ssh|",
+        ),
+        parse_firewall_rule(
+            "{rule-telnet}",
+            RuleStore::Local,
+            "v2.33|Action=Allow|Active=TRUE|Dir=In|Protocol=6|LPort=23|Name=telnet|",
+        ),
+    ];
+    firewall.com_rule_count = Some(2);
+    HostSnapshot {
+        collector_version: "fixture".to_owned(),
+        boot: BootIdentity {
+            boot_id_source: "fixture".to_owned(),
+            boot_id_material: "fixture-boot".to_owned(),
+            uptime_ms: 60_000,
+            realtime_100ns: 134_000_000_000_000_000,
+        },
+        adapters: vec![
+            adapter("Ethernet", ETHERNET_ID, 6, &[("192.168.1.20", 24)]),
+            adapter("Loopback", "{loopback}", 24, &[("127.0.0.1", 8)]),
+        ],
+        routes: Vec::new(),
+        interface_metrics: Vec::new(),
+        neighbors: Vec::new(),
+        tcp: vec![
+            listen("0.0.0.0", 22, 100),
+            listen("0.0.0.0", 23, 101),
+            listen("127.0.0.1", 5000, 102),
+        ],
+        udp: vec![UdpEndpoint {
+            family: Family::Ipv4,
+            local_address: address("0.0.0.0"),
+            local_port: 5353,
+            local_scope_id: None,
+            pid: 103,
+        }],
+        processes: vec![
+            process(100, "sshd.exe", r"C:\Windows\System32\OpenSSH\sshd.exe"),
+            process(101, "telnetd.exe", r"C:\Tools\telnetd.exe"),
+            process(102, "dev.exe", r"C:\Tools\dev.exe"),
+            process(103, "mdns.exe", r"C:\Tools\mdns.exe"),
+        ],
+        failures: Vec::new(),
+        configuration,
+        elapsed_ms: 1,
+    }
+}
+
+struct Workspace(PathBuf);
+
+impl Workspace {
+    fn new(name: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("svka-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).expect("temporary directory");
+        Self(path)
+    }
+
+    fn write(&self, name: &str, snapshot: &HostSnapshot) -> PathBuf {
+        let path = self.0.join(name);
+        std::fs::write(
+            &path,
+            serde_json::to_string(snapshot).expect("serialize fixture"),
+        )
+        .expect("write fixture");
+        path
+    }
+}
+
+impl Drop for Workspace {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn svka(arguments: &[&str]) -> (bool, String) {
+    let output = Command::new(env!("CARGO_BIN_EXE_svka"))
+        .args(arguments)
+        .output()
+        .expect("run svka");
+    (
+        output.status.success(),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+    )
+}
+
+fn text(path: &Path) -> &str {
+    path.to_str().expect("utf-8 path")
+}
+
+fn findings_json(snapshot: &Path, baseline: &Path) -> Value {
+    let (ok, output) = svka(&[
+        "findings",
+        "--json",
+        "--from",
+        text(snapshot),
+        "--baseline",
+        text(baseline),
+    ]);
+    assert!(ok, "{output}");
+    serde_json::from_str(&output).expect("findings json")
+}
+
+fn by_detection<'a>(report: &'a Value, detection: &str) -> Vec<&'a Value> {
+    report["findings"]
+        .as_array()
+        .expect("findings array")
+        .iter()
+        .filter(|finding| finding["detection_id"] == detection)
+        .collect()
+}
+
+#[test]
+fn replayed_snapshot_produces_expected_findings() {
+    let workspace = Workspace::new("findings");
+    let snapshot = workspace.write("snapshot.json", &fixture());
+    let baseline = workspace.0.join("baseline.json");
+    let report = findings_json(&snapshot, &baseline);
+    let surface = by_detection(&report, "D-SURF-01");
+    assert_eq!(surface.len(), 2, "{report:#}");
+    let telnet = surface
+        .iter()
+        .find(|finding| {
+            finding["explanation"]
+                .as_str()
+                .is_some_and(|text| text.contains(":23"))
+        })
+        .expect("telnet finding");
+    assert_eq!(telnet["severity"], "high");
+    assert_eq!(telnet["evidence_class"], "potential_exposure");
+    let ssh = surface
+        .iter()
+        .find(|finding| {
+            finding["explanation"]
+                .as_str()
+                .is_some_and(|text| text.contains(":22"))
+        })
+        .expect("ssh finding");
+    assert_eq!(ssh["severity"], "medium");
+    assert!(
+        ssh["explanation"]
+            .as_str()
+            .is_some_and(|text| text.contains("192.168.1.0/255.255.255.0")),
+        "{ssh:#}"
+    );
+    assert_eq!(by_detection(&report, "D-PROXY-01").len(), 1);
+    assert!(by_detection(&report, "D-CFG-01").is_empty());
+    assert_eq!(report["baseline"]["state"], "not_accepted");
+    let all = serde_json::to_string(&report).expect("serialize");
+    assert!(!all.contains(":5000"), "loopback listener reported");
+    assert!(!all.contains(":5353"), "blocked listener reported");
+}
+
+#[test]
+fn finding_ids_are_stable_and_explainable() {
+    let workspace = Workspace::new("explain");
+    let snapshot = workspace.write("snapshot.json", &fixture());
+    let baseline = workspace.0.join("baseline.json");
+    let first = findings_json(&snapshot, &baseline);
+    let second = findings_json(&snapshot, &baseline);
+    assert_eq!(first, second);
+    let id = first["findings"][0]["finding_id"]
+        .as_str()
+        .expect("finding id")
+        .to_owned();
+    let (ok, output) = svka(&[
+        "explain",
+        &id,
+        "--from",
+        text(&snapshot),
+        "--baseline",
+        text(&baseline),
+    ]);
+    assert!(ok);
+    assert!(output.contains(&id));
+    assert!(output.contains("evidence:"));
+    let (replayed, replay_output) =
+        svka(&["replay", text(&snapshot), "--baseline", text(&baseline)]);
+    assert!(replayed);
+    assert!(replay_output.contains(&id));
+    let (missing, _) = svka(&[
+        "explain",
+        "f-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "--from",
+        text(&snapshot),
+    ]);
+    assert!(!missing);
+}
+
+#[test]
+fn baseline_drift_is_reported_after_accept() {
+    let workspace = Workspace::new("baseline");
+    let before = workspace.write("before.json", &fixture());
+    let baseline = workspace.0.join("baseline.json");
+    let (accepted, _) = svka(&[
+        "baseline",
+        "accept",
+        "--from",
+        text(&before),
+        "--baseline",
+        text(&baseline),
+    ]);
+    assert!(accepted);
+    let unchanged = findings_json(&before, &baseline);
+    assert!(by_detection(&unchanged, "D-CFG-01").is_empty());
+    assert_eq!(unchanged["baseline"]["state"], "compared");
+    let mut altered = fixture();
+    altered
+        .configuration
+        .firewall
+        .rules
+        .push(parse_firewall_rule(
+            "{rule-new}",
+            RuleStore::Local,
+            "v2.33|Action=Allow|Active=TRUE|Dir=In|Protocol=6|LPort=3389|Name=remote desktop|",
+        ));
+    let after = workspace.write("after.json", &altered);
+    let report = findings_json(&after, &baseline);
+    let drift = by_detection(&report, "D-CFG-01");
+    assert_eq!(drift.len(), 1, "{report:#}");
+    let evidence_id = &drift[0]["evidence_ids"][0];
+    let evidence = report["evidence"]
+        .as_array()
+        .expect("evidence array")
+        .iter()
+        .find(|item| &item["evidence_id"] == evidence_id)
+        .expect("drift evidence");
+    assert_eq!(evidence["content"]["added"][0], "{rule-new}");
+    let (status_ok, status) = svka(&[
+        "baseline",
+        "status",
+        "--from",
+        text(&after),
+        "--baseline",
+        text(&baseline),
+    ]);
+    assert!(status_ok);
+    assert!(status.contains("Firewall rules: 1 added"), "{status}");
+}
+
+#[test]
+fn health_and_inspect_run_on_a_replayed_snapshot() {
+    let workspace = Workspace::new("health");
+    let snapshot = workspace.write("snapshot.json", &fixture());
+    let baseline = workspace.0.join("baseline.json");
+    let (healthy, health) = svka(&["health", "--from", text(&snapshot)]);
+    assert!(healthy);
+    assert!(health.contains("matches the firewall service"), "{health}");
+    let (inspected, inspect) = svka(&[
+        "inspect",
+        "--from",
+        text(&snapshot),
+        "--baseline",
+        text(&baseline),
+    ]);
+    assert!(inspected);
+    assert!(inspect.contains("Ethernet (public)"), "{inspect}");
+    assert!(inspect.contains("2 of 4 reachable"), "{inspect}");
+}
+
+#[test]
+fn bad_input_is_rejected_with_usage_errors() {
+    assert!(!svka(&["nonsense"]).0);
+    assert!(!svka(&["explain"]).0);
+    assert!(!svka(&["baseline", "drop"]).0);
+    assert!(!svka(&["findings", "--from", "missing-snapshot-file.json"]).0);
+}

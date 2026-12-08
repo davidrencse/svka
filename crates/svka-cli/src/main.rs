@@ -1,65 +1,308 @@
+mod baseline;
 mod exposure;
+mod findings;
 mod render;
+mod report;
 
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use svka_collect_windows::HostSnapshot;
 
-const USAGE: &str = "usage: svka <command> [--json]\ncommands:\n  interfaces   adapters with addresses, gateways, and DNS servers\n  routes       routing table with effective metrics\n  neighbors    ARP and neighbor cache\n  connections  TCP connections and the program that owns each one\n  listening    open ports and whether the firewall lets other devices reach them\n  firewall     firewall profiles and rule counts\n  dns          DNS servers per adapter, encryption, and name resolution policy\n  proxy        proxy and automatic proxy detection settings\n  hosts        entries in the hosts file\n  processes    programs seen with network sockets\n  snapshot     everything above as one JSON document";
+const USAGE: &str =
+    "usage: svka <command> [arguments] [--json] [--from SNAPSHOT.json] [--baseline BASELINE.json]
+commands:
+  inspect           one-screen summary of interfaces, exposure, and findings
+  findings          security findings with evidence class, severity, and limitations
+  explain ID        everything behind one finding, including its evidence
+  health            what svka could and could not see on this run
+  interfaces        adapters with addresses, gateways, and DNS servers
+  routes            routing table with effective metrics
+  neighbors         ARP and neighbor cache
+  connections       TCP connections and the program that owns each one
+  listening         open ports and whether the firewall lets other devices reach them
+  firewall          firewall profiles and rule counts
+  dns               DNS servers per adapter, encryption, and name resolution policy
+  proxy             proxy and automatic proxy detection settings
+  hosts             entries in the hosts file
+  processes         programs seen with network sockets
+  snapshot          everything above as one JSON document, suitable for --from and replay
+  replay FILE       findings computed from a recorded snapshot instead of this computer
+  baseline accept   record the current configuration as expected
+  baseline status   show whether a baseline exists and what differs from it
+options:
+  --from FILE       read a recorded snapshot instead of collecting from this computer
+  --baseline FILE   baseline location, default %LOCALAPPDATA%\\svka\\baseline.json";
+
+const COMMANDS: [&str; 18] = [
+    "inspect",
+    "findings",
+    "explain",
+    "health",
+    "interfaces",
+    "routes",
+    "neighbors",
+    "connections",
+    "listening",
+    "firewall",
+    "dns",
+    "proxy",
+    "hosts",
+    "processes",
+    "snapshot",
+    "replay",
+    "baseline",
+    "help",
+];
+
+struct Arguments {
+    command: String,
+    positional: Vec<String>,
+    json: bool,
+    from: Option<PathBuf>,
+    baseline: Option<PathBuf>,
+}
+
+fn parse(raw: Vec<String>) -> Result<Arguments, String> {
+    let mut positional = Vec::new();
+    let mut json = false;
+    let mut from = None;
+    let mut baseline = None;
+    let mut items = raw.into_iter();
+    while let Some(item) = items.next() {
+        match item.as_str() {
+            "--json" => json = true,
+            "--from" => {
+                from = Some(PathBuf::from(
+                    items.next().ok_or("--from needs a snapshot file")?,
+                ));
+            }
+            "--baseline" => {
+                baseline = Some(PathBuf::from(
+                    items.next().ok_or("--baseline needs a file")?,
+                ));
+            }
+            "-h" | "--help" => positional.insert(0, "help".to_owned()),
+            flag if flag.starts_with("--") => return Err(format!("unknown option {flag}")),
+            _ => positional.push(item),
+        }
+    }
+    let command = if positional.is_empty() {
+        "help".to_owned()
+    } else {
+        positional.remove(0)
+    };
+    if !COMMANDS.contains(&command.as_str()) {
+        return Err(format!("unknown command {command}"));
+    }
+    Ok(Arguments {
+        command,
+        positional,
+        json,
+        from,
+        baseline,
+    })
+}
+
+fn read_snapshot(path: &Path) -> Result<HostSnapshot, String> {
+    let text =
+        std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    serde_json::from_str(&text).map_err(|error| format!("{}: {error}", path.display()))
+}
+
+fn acquire(arguments: &Arguments) -> Result<HostSnapshot, String> {
+    let replay = if arguments.command == "replay" {
+        Some(PathBuf::from(
+            arguments
+                .positional
+                .first()
+                .ok_or("replay needs a snapshot file")?,
+        ))
+    } else {
+        arguments.from.clone()
+    };
+    match replay {
+        Some(path) => read_snapshot(&path),
+        None => svka_collect_windows::snapshot().map_err(|error| error.to_string()),
+    }
+}
+
+fn baseline_path(arguments: &Arguments) -> Option<PathBuf> {
+    arguments.baseline.clone().or_else(baseline::default_path)
+}
+
+fn load_baseline(arguments: &Arguments) -> Result<Option<baseline::Baseline>, String> {
+    baseline_path(arguments).map_or(Ok(None), |path| baseline::load(&path))
+}
+
+fn emit_json<T: serde::Serialize>(value: &T) -> ExitCode {
+    match serde_json::to_string_pretty(value) {
+        Ok(text) => {
+            println!("{text}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::from(70)
+        }
+    }
+}
 
 fn main() -> ExitCode {
-    let arguments: Vec<String> = std::env::args().skip(1).collect();
-    let json = arguments.iter().any(|argument| argument == "--json");
-    let command = arguments
-        .iter()
-        .find(|argument| !argument.starts_with("--"))
-        .map_or("help", String::as_str);
-    if matches!(command, "help" | "-h") {
+    let arguments = match parse(std::env::args().skip(1).collect()) {
+        Ok(arguments) => arguments,
+        Err(message) => {
+            eprintln!("{message}\n{USAGE}");
+            return ExitCode::from(64);
+        }
+    };
+    if arguments.command == "help" {
         println!("{USAGE}");
         return ExitCode::SUCCESS;
     }
-    if !matches!(
-        command,
-        "interfaces"
-            | "routes"
-            | "neighbors"
-            | "connections"
-            | "listening"
-            | "processes"
-            | "firewall"
-            | "dns"
-            | "proxy"
-            | "hosts"
-            | "snapshot"
-    ) {
-        eprintln!("unknown command {command}\n{USAGE}");
+    if arguments.command == "baseline"
+        && !matches!(
+            arguments.positional.first().map(String::as_str),
+            Some("accept" | "status")
+        )
+    {
+        eprintln!("baseline needs accept or status\n{USAGE}");
         return ExitCode::from(64);
     }
-    let snapshot = match svka_collect_windows::snapshot() {
+    if arguments.command == "explain" && arguments.positional.is_empty() {
+        eprintln!("explain needs a finding id\n{USAGE}");
+        return ExitCode::from(64);
+    }
+    let snapshot = match acquire(&arguments) {
         Ok(snapshot) => snapshot,
-        Err(error) => {
-            eprintln!("{error}");
-            return ExitCode::from(69);
+        Err(message) => {
+            eprintln!("{message}");
+            return ExitCode::from(66);
         }
     };
-    if json || command == "snapshot" {
-        return print_json(&snapshot, command);
+    run(&arguments, &snapshot)
+}
+
+fn run(arguments: &Arguments, snapshot: &HostSnapshot) -> ExitCode {
+    match arguments.command.as_str() {
+        "findings" | "replay" | "explain" | "inspect" => analyze(arguments, snapshot),
+        "baseline" => baseline_command(arguments, snapshot),
+        "health" => {
+            if arguments.json {
+                emit_json(&report::health_json(snapshot))
+            } else {
+                print!("{}", report::health(snapshot));
+                ExitCode::SUCCESS
+            }
+        }
+        _ if arguments.json || arguments.command == "snapshot" => {
+            print_json(snapshot, &arguments.command)
+        }
+        command => {
+            let text = match command {
+                "interfaces" => render::interfaces(snapshot),
+                "routes" => render::routes(snapshot),
+                "neighbors" => render::neighbors(snapshot),
+                "connections" => render::connections(snapshot),
+                "listening" => render::listening(snapshot),
+                "firewall" => render::firewall(snapshot),
+                "dns" => render::dns(snapshot),
+                "proxy" => render::proxy(snapshot),
+                "hosts" => render::hosts(snapshot),
+                _ => render::processes(snapshot),
+            };
+            print!("{text}");
+            print!("{}", render::limitations(snapshot));
+            ExitCode::SUCCESS
+        }
     }
-    let text = match command {
-        "interfaces" => render::interfaces(&snapshot),
-        "routes" => render::routes(&snapshot),
-        "neighbors" => render::neighbors(&snapshot),
-        "connections" => render::connections(&snapshot),
-        "listening" => render::listening(&snapshot),
-        "firewall" => render::firewall(&snapshot),
-        "dns" => render::dns(&snapshot),
-        "proxy" => render::proxy(&snapshot),
-        "hosts" => render::hosts(&snapshot),
-        _ => render::processes(&snapshot),
+}
+
+fn analyze(arguments: &Arguments, snapshot: &HostSnapshot) -> ExitCode {
+    let report = findings::build(snapshot, load_baseline(arguments));
+    match arguments.command.as_str() {
+        "explain" => {
+            let wanted = arguments.positional.first().map_or("", String::as_str);
+            let Some(finding) = report
+                .findings
+                .iter()
+                .find(|finding| finding.finding_id.as_str() == wanted)
+            else {
+                eprintln!("no finding {wanted} in this snapshot; run svka findings to list ids");
+                return ExitCode::from(65);
+            };
+            if arguments.json {
+                let evidence: Vec<_> = report
+                    .evidence
+                    .iter()
+                    .filter(|item| finding.evidence_ids.contains(&item.evidence_id))
+                    .collect();
+                emit_json(&serde_json::json!({"finding": finding, "evidence": evidence}))
+            } else {
+                print!("{}", report::explain(finding, &report.evidence));
+                ExitCode::SUCCESS
+            }
+        }
+        "inspect" if !arguments.json => {
+            print!("{}", report::inspect(snapshot, &report));
+            ExitCode::SUCCESS
+        }
+        _ if arguments.json => emit_json(&report),
+        _ => {
+            print!("{}", report::findings(&report));
+            print!("{}", render::limitations(snapshot));
+            ExitCode::SUCCESS
+        }
+    }
+}
+
+fn baseline_command(arguments: &Arguments, snapshot: &HostSnapshot) -> ExitCode {
+    let Some(path) = baseline_path(arguments) else {
+        eprintln!("no baseline location: LOCALAPPDATA is not set, pass --baseline FILE");
+        return ExitCode::from(64);
     };
-    print!("{text}");
-    print!("{}", render::limitations(&snapshot));
-    ExitCode::SUCCESS
+    if arguments.positional.first().map(String::as_str) == Some("accept") {
+        let captured = baseline::capture(snapshot);
+        return match baseline::save(&path, &captured) {
+            Ok(()) => {
+                println!(
+                    "baseline accepted with {} items in {} sections at {}",
+                    captured
+                        .sections
+                        .values()
+                        .map(std::collections::BTreeMap::len)
+                        .sum::<usize>(),
+                    captured.sections.len(),
+                    path.display()
+                );
+                ExitCode::SUCCESS
+            }
+            Err(message) => {
+                eprintln!("{message}");
+                ExitCode::from(73)
+            }
+        };
+    }
+    match baseline::load(&path) {
+        Ok(None) => {
+            println!(
+                "no baseline at {}; run svka baseline accept when the current configuration is expected",
+                path.display()
+            );
+            ExitCode::SUCCESS
+        }
+        Ok(Some(previous)) => {
+            print!(
+                "{}",
+                report::baseline_status(&previous, &baseline::capture(snapshot))
+            );
+            ExitCode::SUCCESS
+        }
+        Err(message) => {
+            eprintln!("{message}");
+            ExitCode::from(65)
+        }
+    }
 }
 
 fn print_json(snapshot: &HostSnapshot, command: &str) -> ExitCode {
@@ -75,11 +318,8 @@ fn print_json(snapshot: &HostSnapshot, command: &str) -> ExitCode {
         "hosts" => serde_json::to_value(&snapshot.configuration.hosts),
         _ => serde_json::to_value(snapshot),
     };
-    match value.and_then(|value| serde_json::to_string_pretty(&value)) {
-        Ok(text) => {
-            println!("{text}");
-            ExitCode::SUCCESS
-        }
+    match value {
+        Ok(value) => emit_json(&value),
         Err(error) => {
             eprintln!("{error}");
             ExitCode::from(70)
