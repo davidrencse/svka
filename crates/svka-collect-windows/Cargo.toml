@@ -16,6 +16,7 @@ windows.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+svka-analyze.workspace = true
 
 [lints.rust]
 unsafe_code = "deny"

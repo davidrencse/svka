@@ -16,9 +16,9 @@ pub use config::{
     parse_firewall_rule, parse_hosts,
 };
 pub use types::{
-    Adapter, BootIdentity, Family, HostSnapshot, ImagePathSource, InterfaceMetric, Neighbor,
-    NeighborState, ProcessAccess, ProcessRecord, Route, TableFailure, TcpEndpoint, TcpState,
-    UdpEndpoint, UnicastAddress, dos_path_from_device, format_physical_address,
+    Adapter, BootIdentity, Family, HostSnapshot, ImagePathSource, InterfaceMetric, KernelRoute,
+    Neighbor, NeighborState, ProcessAccess, ProcessRecord, Route, TableFailure, TcpEndpoint,
+    TcpState, UdpEndpoint, UnicastAddress, dos_path_from_device, format_physical_address,
 };
 
 pub const COLLECTOR_ID: &str = "C-WIN-IPHLP";
@@ -39,6 +39,16 @@ impl core::fmt::Display for CollectError {
 }
 
 impl std::error::Error for CollectError {}
+
+#[cfg(windows)]
+pub fn best_route(destination: &std::net::IpAddr) -> Result<KernelRoute, u32> {
+    ffi::best_route(destination)
+}
+
+#[cfg(not(windows))]
+pub fn best_route(_destination: &std::net::IpAddr) -> Result<KernelRoute, u32> {
+    Err(50)
+}
 
 #[cfg(windows)]
 pub fn snapshot() -> Result<HostSnapshot, CollectError> {

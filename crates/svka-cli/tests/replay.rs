@@ -5,8 +5,9 @@ use std::process::Command;
 use serde_json::Value;
 use svka_collect_windows::{
     Adapter, BootIdentity, Configuration, Family, FirewallAction, FirewallProfile,
-    FirewallProfileKind, HostSnapshot, InterfaceProfile, ProcessAccess, ProcessRecord, RuleStore,
-    TcpEndpoint, TcpState, UdpEndpoint, UnicastAddress, parse_firewall_rule,
+    FirewallProfileKind, HostSnapshot, InterfaceMetric, InterfaceProfile, ProcessAccess,
+    ProcessRecord, Route, RuleStore, TcpEndpoint, TcpState, UdpEndpoint, UnicastAddress,
+    parse_firewall_rule,
 };
 
 const ETHERNET_ID: &str = "{11111111-2222-3333-4444-555555555555}";
@@ -365,4 +366,50 @@ fn bad_input_is_rejected_with_usage_errors() {
     assert!(!svka(&["explain"]).0);
     assert!(!svka(&["baseline", "drop"]).0);
     assert!(!svka(&["findings", "--from", "missing-snapshot-file.json"]).0);
+}
+
+fn route(destination: &str, prefix_length: u8, next_hop: &str, metric: u32) -> Route {
+    Route {
+        family: Family::Ipv4,
+        if_index: 6,
+        luid: 6,
+        destination: address(destination),
+        prefix_length,
+        next_hop: address(next_hop),
+        metric,
+        protocol: 3,
+        origin: 0,
+        loopback: false,
+    }
+}
+
+#[test]
+fn path_is_computed_from_a_replayed_snapshot_without_the_kernel() {
+    let workspace = Workspace::new("path");
+    let mut snapshot = fixture();
+    snapshot.routes = vec![
+        route("0.0.0.0", 0, "192.168.1.1", 0),
+        route("192.168.1.0", 24, "0.0.0.0", 256),
+    ];
+    snapshot.interface_metrics = vec![InterfaceMetric {
+        family: Family::Ipv4,
+        if_index: 6,
+        metric: 25,
+        automatic_metric: true,
+        connected: true,
+        forwarding_enabled: false,
+        mtu: 1500,
+    }];
+    let file = workspace.write("snapshot.json", &snapshot);
+    let (ok, output) = svka(&["path", "8.8.8.8", "--json", "--from", text(&file)]);
+    assert!(ok, "{output}");
+    let report: Value = serde_json::from_str(&output).expect("path json");
+    assert_eq!(report["model"]["decision"], "route");
+    assert_eq!(report["model"]["next_hop"], "192.168.1.1");
+    assert_eq!(report["model"]["if_index"], 6);
+    assert!(report["kernel"].is_null());
+    let (local_ok, local) = svka(&["path", "192.168.1.9", "--from", text(&file)]);
+    assert!(local_ok);
+    assert!(local.contains("directly on the link"), "{local}");
+    assert!(!svka(&["path", "not-an-address", "--from", text(&file)]).0);
 }

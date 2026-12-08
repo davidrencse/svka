@@ -672,6 +672,7 @@ dependencies = [
  "blake3",
  "serde",
  "serde_json",
+ "svka-analyze",
  "windows",
 ]
 

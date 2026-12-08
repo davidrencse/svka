@@ -12,11 +12,12 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::NetworkManagement::IpHelper::{
     FreeMibTable, GAA_FLAG_INCLUDE_GATEWAYS, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_MULTICAST,
-    GetAdaptersAddresses, GetExtendedTcpTable, GetExtendedUdpTable, GetIpForwardTable2,
-    GetIpInterfaceTable, GetIpNetTable2, IP_ADAPTER_ADDRESSES_LH, MIB_IPFORWARD_TABLE2,
-    MIB_IPINTERFACE_TABLE, MIB_IPNET_TABLE2, MIB_TCP6ROW_OWNER_PID, MIB_TCP6TABLE_OWNER_PID,
-    MIB_TCPROW_OWNER_PID, MIB_TCPTABLE_OWNER_PID, MIB_UDP6ROW_OWNER_PID, MIB_UDP6TABLE_OWNER_PID,
-    MIB_UDPROW_OWNER_PID, MIB_UDPTABLE_OWNER_PID, TCP_TABLE_OWNER_PID_ALL, UDP_TABLE_OWNER_PID,
+    GetAdaptersAddresses, GetBestRoute2, GetExtendedTcpTable, GetExtendedUdpTable,
+    GetIpForwardTable2, GetIpInterfaceTable, GetIpNetTable2, IP_ADAPTER_ADDRESSES_LH,
+    MIB_IPFORWARD_ROW2, MIB_IPFORWARD_TABLE2, MIB_IPINTERFACE_TABLE, MIB_IPNET_TABLE2,
+    MIB_TCP6ROW_OWNER_PID, MIB_TCP6TABLE_OWNER_PID, MIB_TCPROW_OWNER_PID, MIB_TCPTABLE_OWNER_PID,
+    MIB_UDP6ROW_OWNER_PID, MIB_UDP6TABLE_OWNER_PID, MIB_UDPROW_OWNER_PID, MIB_UDPTABLE_OWNER_PID,
+    TCP_TABLE_OWNER_PID_ALL, UDP_TABLE_OWNER_PID,
 };
 use windows::Win32::Networking::WinSock::{
     ADDRESS_FAMILY, AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR, SOCKADDR_IN, SOCKADDR_IN6,
@@ -45,9 +46,9 @@ use windows::Win32::System::Threading::{
 use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 
 use crate::types::{
-    Adapter, BootIdentity, Family, HostSnapshot, ImagePathSource, InterfaceMetric, Neighbor,
-    NeighborState, ProcessAccess, ProcessRecord, Route, TableFailure, TcpEndpoint, TcpState,
-    UdpEndpoint, UnicastAddress, dos_path_from_device, format_physical_address,
+    Adapter, BootIdentity, Family, HostSnapshot, ImagePathSource, InterfaceMetric, KernelRoute,
+    Neighbor, NeighborState, ProcessAccess, ProcessRecord, Route, TableFailure, TcpEndpoint,
+    TcpState, UdpEndpoint, UnicastAddress, dos_path_from_device, format_physical_address,
 };
 
 const MAX_ATTEMPTS: usize = 8;
@@ -284,6 +285,59 @@ fn inet_address(address: &SOCKADDR_INET) -> Option<IpAddr> {
     } else {
         None
     }
+}
+
+fn to_inet(address: &IpAddr) -> SOCKADDR_INET {
+    let mut value = SOCKADDR_INET::default();
+    match address {
+        IpAddr::V4(v4) => {
+            let mut ipv4 = SOCKADDR_IN {
+                sin_family: AF_INET,
+                ..SOCKADDR_IN::default()
+            };
+            ipv4.sin_addr.S_un.S_addr = u32::from_ne_bytes(v4.octets());
+            value.Ipv4 = ipv4;
+        }
+        IpAddr::V6(v6) => {
+            let mut ipv6 = SOCKADDR_IN6 {
+                sin6_family: AF_INET6,
+                ..SOCKADDR_IN6::default()
+            };
+            ipv6.sin6_addr.u.Byte = v6.octets();
+            value.Ipv6 = ipv6;
+        }
+    }
+    value
+}
+
+pub fn best_route(destination: &IpAddr) -> Result<KernelRoute, u32> {
+    let target = to_inet(destination);
+    let mut row = MIB_IPFORWARD_ROW2::default();
+    let mut source = SOCKADDR_INET::default();
+    let status = unsafe {
+        GetBestRoute2(
+            None,
+            0,
+            None,
+            &raw const target,
+            0,
+            &raw mut row,
+            &raw mut source,
+        )
+    };
+    if status != NO_ERROR {
+        return Err(status.0);
+    }
+    let prefix = inet_address(&row.DestinationPrefix.Prefix).ok_or(ERROR_NOT_FOUND)?;
+    let next_hop = inet_address(&row.NextHop).ok_or(ERROR_NOT_FOUND)?;
+    Ok(KernelRoute {
+        destination: prefix,
+        prefix_length: row.DestinationPrefix.PrefixLength,
+        if_index: row.InterfaceIndex,
+        next_hop,
+        metric: row.Metric,
+        source_address: inet_address(&source),
+    })
 }
 
 fn socket_address(address: &SOCKET_ADDRESS) -> Option<IpAddr> {

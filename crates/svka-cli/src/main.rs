@@ -1,6 +1,7 @@
 mod baseline;
 mod exposure;
 mod findings;
+mod paths;
 mod render;
 mod report;
 
@@ -16,6 +17,7 @@ commands:
   findings          security findings with evidence class, severity, and limitations
   explain ID        everything behind one finding, including its evidence
   health            what svka could and could not see on this run
+  path ADDRESS      which route and interface traffic to an address takes, checked against Windows
   interfaces        adapters with addresses, gateways, and DNS servers
   routes            routing table with effective metrics
   neighbors         ARP and neighbor cache
@@ -34,8 +36,9 @@ options:
   --from FILE       read a recorded snapshot instead of collecting from this computer
   --baseline FILE   baseline location, default %LOCALAPPDATA%\\svka\\baseline.json";
 
-const COMMANDS: [&str; 18] = [
+const COMMANDS: [&str; 19] = [
     "inspect",
+    "path",
     "findings",
     "explain",
     "health",
@@ -169,6 +172,19 @@ fn main() -> ExitCode {
         eprintln!("baseline needs accept or status\n{USAGE}");
         return ExitCode::from(64);
     }
+    if arguments.command == "path"
+        && arguments
+            .positional
+            .first()
+            .and_then(|text| text.parse::<std::net::IpAddr>().ok())
+            .is_none()
+    {
+        eprintln!(
+            "path needs an IPv4 or IPv6 address
+{USAGE}"
+        );
+        return ExitCode::from(64);
+    }
     if arguments.command == "explain" && arguments.positional.is_empty() {
         eprintln!("explain needs a finding id\n{USAGE}");
         return ExitCode::from(64);
@@ -187,6 +203,21 @@ fn run(arguments: &Arguments, snapshot: &HostSnapshot) -> ExitCode {
     match arguments.command.as_str() {
         "findings" | "replay" | "explain" | "inspect" => analyze(arguments, snapshot),
         "baseline" => baseline_command(arguments, snapshot),
+        "path" => {
+            let destination = arguments
+                .positional
+                .first()
+                .and_then(|text| text.parse().ok())
+                .unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED));
+            let live = arguments.from.is_none();
+            let report = paths::report(snapshot, destination, live);
+            if arguments.json {
+                emit_json(&report)
+            } else {
+                print!("{}", paths::render(snapshot, &report));
+                ExitCode::SUCCESS
+            }
+        }
         "health" => {
             if arguments.json {
                 emit_json(&report::health_json(snapshot))

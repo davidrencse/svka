@@ -227,6 +227,17 @@ pub struct ProcessRecord {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct KernelRoute {
+    pub destination: IpAddr,
+    pub prefix_length: u8,
+    pub if_index: u32,
+    pub next_hop: IpAddr,
+    pub metric: u32,
+    pub source_address: Option<IpAddr>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BootIdentity {
     pub boot_id_source: String,
     pub boot_id_material: String,
