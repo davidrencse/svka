@@ -88,7 +88,7 @@ fn port_keyword(value: &str) -> String {
     match value {
         "rpc-epmap" | "rpcepmap" => "rpcepmap".to_owned(),
         "ply2disc" | "playtodiscovery" => "playtodiscovery".to_owned(),
-        "iphttps" | "iphttpsin" => "iphttps".to_owned(),
+        "iphttps" | "iphttpsin" | "iptlsin" => "iphttps".to_owned(),
         "teredo" => "teredo".to_owned(),
         "mdns" => "mdns".to_owned(),
         other => other.to_owned(),
@@ -188,6 +188,16 @@ fn compare_scope(rule: &FirewallRule, active: &Value) -> Vec<(&'static str, Stri
     differences
 }
 
+fn definite(rule: &FirewallRule) -> bool {
+    let numeric = |item: &String| {
+        item.split('-')
+            .all(|part| part.trim().parse::<u16>().is_ok())
+    };
+    rule.unmodeled_fields.is_empty()
+        && rule.remote_address_keywords.is_empty()
+        && rule.local_ports.iter().all(numeric)
+}
+
 fn compare(rule: &FirewallRule, active: &Value) -> Vec<(&'static str, String)> {
     let mut differences = Vec::new();
     let windows_profile = profile_bits(active.get("profile").and_then(Value::as_i64).unwrap_or(0));
@@ -255,12 +265,11 @@ fn compare(rule: &FirewallRule, active: &Value) -> Vec<(&'static str, String)> {
         ));
     }
     differences.extend(compare_scope(rule, active));
-    let dynamic_transport = text(active, "enforcement").contains("NoDynamicTransport");
-    let trust_tuple = rule
-        .unmodeled_fields
+    let enforcement = text(active, "enforcement");
+    let conditional = ["NoDynamicTransport", "NoLocalPort", "NoRemoteAddress"]
         .iter()
-        .any(|field| field == "TTK" || field.starts_with("TTK2_"));
-    if dynamic_transport && !trust_tuple {
+        .any(|status| enforcement.contains(status));
+    if conditional && definite(rule) {
         differences.push((
             "enforcement",
             format!(
@@ -331,7 +340,15 @@ fn firewall_rule_parse_agrees_with_the_active_store_on_ci_runners() {
             continue;
         };
         compared += 1;
-        for (field, detail) in compare(rule, windows) {
+        let differences = compare(rule, windows);
+        if !differences.is_empty() {
+            lines.push(format!(
+                "registry {}: {}",
+                rule.id,
+                powershell(&format!("(Get-ItemProperty '{RULES_KEY}').'{}'", rule.id)).trim()
+            ));
+        }
+        for (field, detail) in differences {
             groups
                 .entry(field)
                 .or_default()
