@@ -1,5 +1,6 @@
 mod changes;
 mod config;
+mod etw_decode;
 mod types;
 mod wfp;
 
@@ -19,6 +20,10 @@ mod ffi_wfp;
 #[allow(unsafe_code)]
 mod ffi_watch;
 
+#[cfg(windows)]
+#[allow(unsafe_code)]
+mod ffi_etw;
+
 pub use changes::{
     ChangeKind, FoldError, IndexedRows, RowChange, Table, TableState, baseline, diff, index_rows,
     row_key, snapshot_rows,
@@ -28,6 +33,10 @@ pub use config::{
     FirewallProfileKind, FirewallRule, FirewallState, HostsEntry, HostsFile, InterfaceProfile,
     NrptRule, NrptSource, ProxyConfig, ResolverConfig, RuleDirection, RuleStore,
     is_indirect_string, parse_firewall_rule, parse_hosts,
+};
+pub use etw_decode::{
+    ConnectionAction, ConnectionEvent, KERNEL_NETWORK_KEYWORD_IPV4, KERNEL_NETWORK_KEYWORD_IPV6,
+    KERNEL_NETWORK_PROVIDER, decode_kernel_network, kernel_network_action,
 };
 pub use types::{
     Adapter, BootIdentity, Family, HostSnapshot, ImagePathSource, InterfaceMetric, KernelRoute,
@@ -158,4 +167,48 @@ pub fn clock() -> Result<(u64, u64), CollectError> {
 #[cfg(not(windows))]
 pub fn clock() -> Result<(u64, u64), CollectError> {
     Err(CollectError::PlatformUnavailable)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TraceError {
+    pub stage: String,
+    pub code: u32,
+    pub needs_elevation: bool,
+}
+
+pub struct ConnectionTrace {
+    #[cfg(windows)]
+    _inner: ffi_etw::ConnectionTrace,
+    receiver: std::sync::mpsc::Receiver<ConnectionEvent>,
+}
+
+impl ConnectionTrace {
+    #[cfg(windows)]
+    pub fn start() -> Result<Self, TraceError> {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        ffi_etw::ConnectionTrace::start(sender)
+            .map(|inner| Self {
+                _inner: inner,
+                receiver,
+            })
+            .map_err(|error| TraceError {
+                stage: error.stage.to_owned(),
+                code: error.code,
+                needs_elevation: error.denied(),
+            })
+    }
+
+    #[cfg(not(windows))]
+    pub fn start() -> Result<Self, TraceError> {
+        Err(TraceError {
+            stage: "platform".to_owned(),
+            code: 50,
+            needs_elevation: false,
+        })
+    }
+
+    #[must_use]
+    pub fn drain(&self) -> Vec<ConnectionEvent> {
+        self.receiver.try_iter().collect()
+    }
 }

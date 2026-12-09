@@ -1,0 +1,211 @@
+use core::ffi::c_void;
+use core::mem::size_of;
+use std::sync::mpsc::Sender;
+use std::thread::JoinHandle;
+
+use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS};
+use windows::Win32::System::Diagnostics::Etw::{
+    CONTROLTRACE_HANDLE, CloseTrace, ControlTraceW, EVENT_CONTROL_CODE_ENABLE_PROVIDER,
+    EVENT_RECORD, EVENT_TRACE_CONTROL_STOP, EVENT_TRACE_LOGFILEW, EVENT_TRACE_PROPERTIES,
+    EVENT_TRACE_REAL_TIME_MODE, EnableTraceEx2, OpenTraceW, PROCESS_TRACE_MODE_EVENT_RECORD,
+    PROCESS_TRACE_MODE_REAL_TIME, PROCESSTRACE_HANDLE, ProcessTrace, StartTraceW,
+    WNODE_FLAG_TRACED_GUID,
+};
+use windows::core::{GUID, HSTRING, PCWSTR, PWSTR};
+
+use crate::etw_decode::{
+    ConnectionEvent, KERNEL_NETWORK_KEYWORD_IPV4, KERNEL_NETWORK_KEYWORD_IPV6,
+    KERNEL_NETWORK_PROVIDER, decode_kernel_network,
+};
+
+const SESSION_NAME: &str = "svka-monitor-kernel-network";
+const TRACE_LEVEL_INFORMATION: u8 = 4;
+const CLIENT_CONTEXT_SYSTEM_TIME: u32 = 2;
+const INVALID_PROCESSTRACE_HANDLE: u64 = u64::MAX;
+
+type Context = Sender<ConnectionEvent>;
+
+#[derive(Debug)]
+pub struct EtwError {
+    pub stage: &'static str,
+    pub code: u32,
+}
+
+impl EtwError {
+    pub fn denied(&self) -> bool {
+        self.code == ERROR_ACCESS_DENIED.0
+    }
+}
+
+struct Properties(Vec<u64>);
+
+impl Properties {
+    fn new() -> Self {
+        let name_bytes = (SESSION_NAME.len() + 1) * 2;
+        let total = size_of::<EVENT_TRACE_PROPERTIES>() + name_bytes;
+        let mut buffer = vec![0u64; total.div_ceil(8)];
+        let properties = buffer.as_mut_ptr().cast::<EVENT_TRACE_PROPERTIES>();
+        if let Some(properties) = unsafe { properties.as_mut() } {
+            properties.Wnode.BufferSize = u32::try_from(total).unwrap_or(u32::MAX);
+            properties.Wnode.Flags = WNODE_FLAG_TRACED_GUID;
+            properties.Wnode.ClientContext = CLIENT_CONTEXT_SYSTEM_TIME;
+            properties.LogFileMode = EVENT_TRACE_REAL_TIME_MODE;
+            properties.FlushTimer = 1;
+            properties.LoggerNameOffset =
+                u32::try_from(size_of::<EVENT_TRACE_PROPERTIES>()).unwrap_or(u32::MAX);
+        }
+        Self(buffer)
+    }
+
+    fn pointer(&mut self) -> *mut EVENT_TRACE_PROPERTIES {
+        self.0.as_mut_ptr().cast()
+    }
+}
+
+unsafe extern "system" fn on_event(record: *mut EVENT_RECORD) {
+    let Some(record) = (unsafe { record.as_ref() }) else {
+        return;
+    };
+    if record.EventHeader.ProviderId != GUID::from_u128(KERNEL_NETWORK_PROVIDER) {
+        return;
+    }
+    let length = usize::from(record.UserDataLength);
+    if record.UserData.is_null() || length == 0 {
+        return;
+    }
+    let data = unsafe { core::slice::from_raw_parts(record.UserData.cast::<u8>(), length) };
+    let Some(event) = decode_kernel_network(
+        record.EventHeader.EventDescriptor.Id,
+        data,
+        record.EventHeader.TimeStamp,
+    ) else {
+        return;
+    };
+    if let Some(sender) = unsafe { record.UserContext.cast::<Context>().as_ref() } {
+        let _ = sender.send(event);
+    }
+}
+
+fn stop_existing() {
+    let mut properties = Properties::new();
+    let _ = unsafe {
+        ControlTraceW(
+            CONTROLTRACE_HANDLE::default(),
+            &HSTRING::from(SESSION_NAME),
+            properties.pointer(),
+            EVENT_TRACE_CONTROL_STOP,
+        )
+    };
+}
+
+fn start_session() -> Result<CONTROLTRACE_HANDLE, EtwError> {
+    let mut retried = false;
+    loop {
+        let mut properties = Properties::new();
+        let mut control = CONTROLTRACE_HANDLE::default();
+        let status = unsafe {
+            StartTraceW(
+                &raw mut control,
+                &HSTRING::from(SESSION_NAME),
+                properties.pointer(),
+            )
+        };
+        if status.0 == 0 {
+            return Ok(control);
+        }
+        if status == ERROR_ALREADY_EXISTS && !retried {
+            stop_existing();
+            retried = true;
+            continue;
+        }
+        return Err(EtwError {
+            stage: "start_trace",
+            code: status.0,
+        });
+    }
+}
+
+pub struct ConnectionTrace {
+    control: CONTROLTRACE_HANDLE,
+    trace: PROCESSTRACE_HANDLE,
+    thread: Option<JoinHandle<()>>,
+    context: Box<Context>,
+    name: Vec<u16>,
+}
+
+impl ConnectionTrace {
+    pub fn start(sender: Sender<ConnectionEvent>) -> Result<Self, EtwError> {
+        let control = start_session()?;
+        let provider = GUID::from_u128(KERNEL_NETWORK_PROVIDER);
+        let status = unsafe {
+            EnableTraceEx2(
+                control,
+                &raw const provider,
+                EVENT_CONTROL_CODE_ENABLE_PROVIDER.0,
+                TRACE_LEVEL_INFORMATION,
+                KERNEL_NETWORK_KEYWORD_IPV4 | KERNEL_NETWORK_KEYWORD_IPV6,
+                0,
+                0,
+                None,
+            )
+        };
+        let mut trace = Self {
+            control,
+            trace: PROCESSTRACE_HANDLE {
+                Value: INVALID_PROCESSTRACE_HANDLE,
+            },
+            thread: None,
+            context: Box::new(sender),
+            name: SESSION_NAME.encode_utf16().chain(Some(0)).collect(),
+        };
+        if status.0 != 0 {
+            return Err(EtwError {
+                stage: "enable_provider",
+                code: status.0,
+            });
+        }
+        let mut logfile = EVENT_TRACE_LOGFILEW {
+            LoggerName: PWSTR(trace.name.as_mut_ptr()),
+            ..EVENT_TRACE_LOGFILEW::default()
+        };
+        logfile.Anonymous1.ProcessTraceMode =
+            PROCESS_TRACE_MODE_REAL_TIME | PROCESS_TRACE_MODE_EVENT_RECORD;
+        logfile.Anonymous2.EventRecordCallback = Some(on_event);
+        logfile.Context = (&raw const *trace.context).cast_mut().cast::<c_void>();
+        trace.trace = unsafe { OpenTraceW(&raw mut logfile) };
+        if trace.trace.Value == INVALID_PROCESSTRACE_HANDLE {
+            return Err(EtwError {
+                stage: "open_trace",
+                code: unsafe { windows::Win32::Foundation::GetLastError() }.0,
+            });
+        }
+        let handle = trace.trace;
+        trace.thread = std::thread::Builder::new()
+            .name("svka-etw".to_owned())
+            .spawn(move || {
+                let _ = unsafe { ProcessTrace(&[handle], None, None) };
+            })
+            .ok();
+        Ok(trace)
+    }
+}
+
+impl Drop for ConnectionTrace {
+    fn drop(&mut self) {
+        let mut properties = Properties::new();
+        let _ = unsafe {
+            ControlTraceW(
+                self.control,
+                PCWSTR::null(),
+                properties.pointer(),
+                EVENT_TRACE_CONTROL_STOP,
+            )
+        };
+        if self.trace.Value != INVALID_PROCESSTRACE_HANDLE {
+            let _ = unsafe { CloseTrace(self.trace) };
+        }
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}

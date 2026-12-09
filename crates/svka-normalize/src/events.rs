@@ -2,7 +2,9 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use svka_collect_windows::{ChangeKind, RowChange, Table, TableFailure, TableState};
+use svka_collect_windows::{
+    ChangeKind, ConnectionEvent, RowChange, Table, TableFailure, TableState,
+};
 use svka_model::{
     BootId, EventKind, EventOperation, NetworkEvent, SCHEMA_VERSION, SchemaVersion, SourceClock,
     Timestamp,
@@ -101,6 +103,14 @@ impl Sequencer {
         )
     }
 
+    pub fn connection(&mut self, time: Timestamp, connection: &ConnectionEvent) -> NetworkEvent {
+        let payload = match serde_json::to_value(connection) {
+            Ok(Value::Object(map)) => map,
+            _ => Map::new(),
+        };
+        self.event(time, EventKind::SocketLifecycle, None, payload)
+    }
+
     pub fn resync(
         &mut self,
         time: Timestamp,
@@ -170,6 +180,7 @@ pub struct StreamFold {
     pub state: TableState,
     pub counts: BTreeMap<Table, TableCounts>,
     pub events: u64,
+    pub connections: u64,
     pub problems: Vec<StreamProblem>,
 }
 
@@ -211,6 +222,16 @@ pub fn fold(events: &[NetworkEvent]) -> StreamFold {
             }
         }
         previous = Some(event);
+        if event.kind == EventKind::SocketLifecycle {
+            match serde_json::from_value::<ConnectionEvent>(Value::Object(event.payload.clone())) {
+                Ok(_) => result.connections = result.connections.saturating_add(1),
+                Err(error) => result.problems.push(StreamProblem::Undecodable {
+                    sequence: event.sequence,
+                    reason: error.to_string(),
+                }),
+            }
+            continue;
+        }
         if event.kind == EventKind::ResyncRequired {
             if let Some(table) = event
                 .payload

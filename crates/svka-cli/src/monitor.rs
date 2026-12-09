@@ -6,7 +6,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use svka_collect_windows::{ChangeWatcher, Table, baseline, diff};
+use svka_collect_windows::{ChangeWatcher, ConnectionTrace, Table, baseline, diff};
 use svka_model::{NetworkEvent, SchemaVersion, Timestamp};
 use svka_normalize::events::{Sequencer, StreamFold, fold, timestamp};
 
@@ -36,6 +36,22 @@ impl Stream<'_> {
     fn write(&mut self, event: &NetworkEvent) -> Result<(), String> {
         let line = serde_json::to_string(event).map_err(|error| error.to_string())?;
         writeln!(self.output, "{line}").map_err(|error| error.to_string())
+    }
+
+    fn connections(&mut self, trace: Option<&ConnectionTrace>) -> Result<(), String> {
+        let Some(trace) = trace else {
+            return Ok(());
+        };
+        let connections = trace.drain();
+        if connections.is_empty() {
+            return Ok(());
+        }
+        let time = self.now()?;
+        for connection in &connections {
+            let event = self.sequencer.connection(time, connection);
+            self.write(&event)?;
+        }
+        Ok(())
     }
 
     fn refresh(&mut self, table: Table) -> Result<(), String> {
@@ -85,6 +101,22 @@ pub fn run(options: &Options) -> ExitCode {
             None
         }
     };
+    let trace = match ConnectionTrace::start() {
+        Ok(trace) => Some(trace),
+        Err(error) if error.needs_elevation => {
+            eprintln!(
+                "visibility: per-process connection events need administrator rights; sockets are still seen by polling"
+            );
+            None
+        }
+        Err(error) => {
+            eprintln!(
+                "visibility: connection event trace unavailable ({} failed with Windows error {}); sockets are still seen by polling",
+                error.stage, error.code
+            );
+            None
+        }
+    };
     let stdout = std::io::stdout();
     let mut lock = stdout.lock();
     let mut stream = Stream {
@@ -93,7 +125,7 @@ pub fn run(options: &Options) -> ExitCode {
         tables: BTreeMap::new(),
         output: &mut lock,
     };
-    match watch(&mut stream, watcher.as_ref(), options) {
+    match watch(&mut stream, watcher.as_ref(), trace.as_ref(), options) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{error}");
@@ -105,6 +137,7 @@ pub fn run(options: &Options) -> ExitCode {
 fn watch(
     stream: &mut Stream<'_>,
     watcher: Option<&ChangeWatcher>,
+    trace: Option<&ConnectionTrace>,
     options: &Options,
 ) -> Result<(), String> {
     let started = Instant::now();
@@ -144,6 +177,7 @@ fn watch(
             due.extend([Table::Neighbors, Table::Hosts]);
             last_neighbors = Instant::now();
         }
+        stream.connections(trace)?;
         for table in due {
             stream.refresh(table)?;
         }
@@ -188,6 +222,7 @@ pub fn summary_json(folded: &StreamFold, errors: &[String]) -> Value {
         .collect();
     json!({
         "events": folded.events,
+        "connection_events": folded.connections,
         "tables": tables,
         "problems": folded.problems.iter().map(ToString::to_string).collect::<Vec<_>>(),
         "unreadable_lines": errors,
@@ -196,7 +231,11 @@ pub fn summary_json(folded: &StreamFold, errors: &[String]) -> Value {
 
 pub fn summary(folded: &StreamFold, errors: &[String]) -> String {
     let mut output = String::new();
-    let _ = writeln!(output, "{} events", folded.events);
+    let _ = writeln!(
+        output,
+        "{} events, {} of them per-process connection events",
+        folded.events, folded.connections
+    );
     let rows: Vec<Vec<String>> = Table::ALL
         .iter()
         .map(|table| {

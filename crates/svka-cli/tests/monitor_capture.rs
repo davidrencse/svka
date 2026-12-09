@@ -1,6 +1,6 @@
 #![cfg(windows)]
 
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -59,8 +59,73 @@ fn pair(
     )
 }
 
+struct Exercise {
+    port: u16,
+    client_port: u16,
+}
+
+fn exercise() -> Exercise {
+    loopback_route("New-NetRoute");
+    powershell(
+        "New-NetFirewallRule -Name svka-monitor-check -DisplayName 'svka monitor check' -Direction Inbound -Action Block -Protocol TCP -LocalPort 59999 | Out-Null",
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").expect("listener");
+    let port = listener.local_addr().expect("address").port();
+    let client = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    let (server, _) = listener.accept().expect("accept");
+    let client_port = client.local_addr().expect("client address").port();
+    std::thread::sleep(Duration::from_secs(4));
+    loopback_route("Remove-NetRoute");
+    powershell("Remove-NetFirewallRule -Name svka-monitor-check");
+    drop(client);
+    drop(server);
+    drop(listener);
+    Exercise { port, client_port }
+}
+
+fn lifecycle(events: &[Value], action: &str, local: u16, remote: u16) -> Option<u64> {
+    position(events, |event| {
+        event["kind"] == "socket_lifecycle"
+            && event["payload"]["action"] == action
+            && event["payload"]["local_port"] == local
+            && event["payload"]["remote_port"] == remote
+            && event["payload"]["pid"] == std::process::id()
+    })
+}
+
+fn check(events: &[Value], exercise: &Exercise) -> (String, bool) {
+    let route = |event: &Value| event["payload"]["key"]["destination"] == "198.51.100.0";
+    let socket = |event: &Value| {
+        event["payload"]["key"]["local_port"] == exercise.port
+            && event["payload"]["key"]["local_address"] == "127.0.0.1"
+    };
+    let rule = |event: &Value| event["payload"]["key"]["id"] == "svka-monitor-check";
+    let routes = pair(events, "routes", route);
+    let sockets = pair(events, "tcp", socket);
+    let rules = pair(events, "firewall_rules", rule);
+    let connected = lifecycle(events, "connect", exercise.client_port, exercise.port);
+    let accepted = lifecycle(events, "accept", exercise.port, exercise.client_port);
+    let lifecycle_total = events
+        .iter()
+        .filter(|event| event["kind"] == "socket_lifecycle")
+        .count();
+    let ordered = |(added, removed): (Option<u64>, Option<u64>)| added.is_some() && added < removed;
+    let report = format!(
+        "{} events; route {routes:?}; listener port {} {sockets:?}; firewall rule {rules:?}; {lifecycle_total} connection events, connect {connected:?} accept {accepted:?} from client port {}",
+        events.len(),
+        exercise.port,
+        exercise.client_port
+    );
+    let passed = ordered(routes)
+        && ordered(sockets)
+        && ordered(rules)
+        && connected.is_some()
+        && accepted.is_some();
+    (report, passed)
+}
+
 #[test]
-fn monitor_reports_route_and_socket_changes_on_ci_runners() {
+fn monitor_reports_route_socket_firewall_and_connection_changes_on_ci_runners() {
     if !on_ci() {
         return;
     }
@@ -76,64 +141,28 @@ fn monitor_reports_route_and_socket_changes_on_ci_runners() {
         .spawn()
         .expect("start monitor");
     std::thread::sleep(Duration::from_secs(8));
-    loopback_route("New-NetRoute");
-    powershell(
-        "New-NetFirewallRule -Name svka-monitor-check -DisplayName 'svka monitor check' -Direction Inbound -Action Block -Protocol TCP -LocalPort 59999 | Out-Null",
-    );
-    let listener = TcpListener::bind("127.0.0.1:0").expect("listener");
-    let port = listener.local_addr().expect("address").port();
-    std::thread::sleep(Duration::from_secs(4));
-    loopback_route("Remove-NetRoute");
-    powershell("Remove-NetFirewallRule -Name svka-monitor-check");
-    drop(listener);
+    let exercise = exercise();
     let output = child.wait_with_output().expect("monitor exits");
-    assert!(
-        output.status.success(),
-        "monitor failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(output.status.success(), "monitor failed: {stderr}");
     let text = std::fs::read_to_string(&stream_path).expect("read stream");
     let events: Vec<Value> = text
         .lines()
         .map(|line| serde_json::from_str(line).expect("event line"))
         .collect();
-    let route = |event: &Value| event["payload"]["key"]["destination"] == "198.51.100.0";
-    let socket = |event: &Value| {
-        event["payload"]["key"]["local_port"] == port
-            && event["payload"]["key"]["local_address"] == "127.0.0.1"
-    };
-    let (route_added, route_removed) = pair(&events, "routes", route);
-    let (socket_added, socket_removed) = pair(&events, "tcp", socket);
-    let (rule_added, rule_removed) = pair(&events, "firewall_rules", |event| {
-        event["payload"]["key"]["id"] == "svka-monitor-check"
-    });
-    let report = format!(
-        "{} events; route add {route_added:?} delete {route_removed:?}; listener port {port} add {socket_added:?} delete {socket_removed:?}; firewall rule add {rule_added:?} delete {rule_removed:?}; stderr {}",
-        events.len(),
-        String::from_utf8_lossy(&output.stderr).trim()
-    );
+    let (report, passed) = check(&events, &exercise);
+    let report = format!("{report}; stderr {}", stderr.trim());
     println!("{report}");
     std::fs::write(directory.join("monitor-check.txt"), &report).expect("write report");
-    assert!(
-        route_added < route_removed && route_added.is_some(),
-        "{report}"
-    );
-    assert!(
-        socket_added < socket_removed && socket_added.is_some(),
-        "{report}"
-    );
-    assert!(
-        rule_added < rule_removed && rule_added.is_some(),
-        "{report}"
-    );
-    let check = Command::new(env!("CARGO_BIN_EXE_svka"))
+    let summary = Command::new(env!("CARGO_BIN_EXE_svka"))
         .args(["events"])
         .arg(&stream_path)
         .output()
         .expect("run events");
     assert!(
-        check.status.success(),
+        summary.status.success(),
         "{}",
-        String::from_utf8_lossy(&check.stdout)
+        String::from_utf8_lossy(&summary.stdout)
     );
+    assert!(passed, "{report}");
 }
