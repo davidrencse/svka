@@ -130,3 +130,17 @@ fn confidence_and_time_helpers() {
     assert_eq!(filetime_to_unix(0xd53e_8000, 0x019d_b1de), 0);
     assert_eq!(filetime_to_unix(0, 0), 0);
 }
+
+#[test]
+fn legacy_windows_system_roots_count_as_listed() {
+    let current = inventory(vec![anchor(
+        svka_analyze::roots::WINDOWS_SYSTEM_ROOTS[0],
+        "local_machine",
+        "Root",
+        1_000_000_000,
+        false,
+    )]);
+    let report = assess(&current, Some(&current), None, NOW);
+    assert!(report.findings.is_empty());
+    assert_eq!(report.microsoft_listed, 1);
+}

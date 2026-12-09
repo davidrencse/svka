@@ -7,6 +7,10 @@ use crate::arp::Confidence;
 
 pub const DETECTION_ID: &str = "D-ROOT-01";
 pub const RECENT_DAYS: i64 = 90;
+pub const WINDOWS_SYSTEM_ROOTS: [&str; 2] = [
+    "245c97df7514e7cf2df8be72ae957b9e04741e85",
+    "7f88cd7223f3c813818c994614a89c99fa3b5247",
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Indicator {
@@ -63,6 +67,7 @@ pub fn assess(
         .microsoft_roots
         .iter()
         .map(String::as_str)
+        .chain(WINDOWS_SYSTEM_ROOTS)
         .collect();
     let known: Option<BTreeSet<&str>> = baseline.map(|previous| {
         previous
@@ -85,7 +90,8 @@ pub fn assess(
     if baseline.is_none() {
         limitations.push("no baseline was given; indicator R2 is not evaluated".to_owned());
     }
-    let list_available = inventory.microsoft_list_error.is_none() && !microsoft.is_empty();
+    let list_available =
+        inventory.microsoft_list_error.is_none() && !inventory.microsoft_roots.is_empty();
     let mut findings = Vec::new();
     let mut listed = 0usize;
     for (sha1, anchors) in &grouped {
