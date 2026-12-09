@@ -901,6 +901,7 @@ dependencies = [
  "svka-journal",
  "svka-model",
  "svka-normalize",
+ "svka-parse",
  "svka-state",
  "windows",
 ]
