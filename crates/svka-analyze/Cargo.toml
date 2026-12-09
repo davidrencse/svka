@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 serde.workspace = true
+svka-parse.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
