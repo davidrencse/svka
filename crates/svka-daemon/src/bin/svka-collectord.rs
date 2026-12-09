@@ -63,6 +63,7 @@ mod windows_main {
                     restricted_sid: false,
                     privileges,
                     automatic: !arguments.demand,
+                    arguments: &[],
                 })
                 .map_err(|error| error.to_string())?;
                 if account.is_some() {

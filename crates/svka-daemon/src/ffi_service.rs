@@ -167,6 +167,7 @@ pub struct InstallSpec<'a> {
     pub restricted_sid: bool,
     pub privileges: &'a [&'a str],
     pub automatic: bool,
+    pub arguments: &'a [String],
 }
 
 fn manager(access: u32) -> Result<Handle, ServiceError> {
@@ -255,7 +256,12 @@ fn configure(service: &Handle, spec: &InstallSpec<'_>) -> Result<(), ServiceErro
 
 pub fn install(spec: &InstallSpec<'_>) -> Result<(), ServiceError> {
     let scm = manager(SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE)?;
-    let command = format!("\"{}\" service", spec.binary);
+    let mut command = format!("\"{}\" service", spec.binary);
+    for argument in spec.arguments {
+        command.push_str(" \"");
+        command.push_str(argument);
+        command.push('"');
+    }
     let account = spec.account.map(HSTRING::from);
     let service = unsafe {
         CreateServiceW(

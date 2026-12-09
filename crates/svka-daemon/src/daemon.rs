@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -8,6 +9,7 @@ use svka_ipc::{
     current_user_sid, handshake, read_frame, write_frame,
 };
 
+use crate::record::FindingJournal;
 use crate::state::DaemonState;
 use crate::{BACKOFF_START, next_backoff};
 
@@ -16,6 +18,7 @@ pub const MAX_CLIENTS: usize = 8;
 pub struct DaemonConfig {
     pub collector: PeerCheck,
     pub duration: Option<Duration>,
+    pub journal: Option<(PathBuf, Option<u32>)>,
 }
 
 #[must_use]
@@ -105,7 +108,14 @@ fn client(mut stream: PipeStream, state: &Mutex<DaemonState>) {
 
 pub fn run(config: &DaemonConfig, stop: &Arc<AtomicBool>) -> Result<(), String> {
     let own_sid = current_user_sid().map_err(|error| error.to_string())?;
-    let state = Arc::new(Mutex::new(DaemonState::default()));
+    let mut initial = DaemonState::default();
+    if let Some((directory, retention)) = &config.journal {
+        match FindingJournal::open(directory, *retention) {
+            Ok(journal) => initial.attach_journal(journal),
+            Err(reason) => initial.journal_failed(reason),
+        }
+    }
+    let state = Arc::new(Mutex::new(initial));
     let reader_state = Arc::clone(&state);
     let reader_stop = Arc::clone(stop);
     let peers = config.collector.clone();

@@ -16,6 +16,9 @@ svka-collect-windows.workspace = true
 svka-normalize.workspace = true
 svka-state.workspace = true
 svka-ipc.workspace = true
+svka-journal.workspace = true
+blake3.workspace = true
+getrandom.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows.workspace = true

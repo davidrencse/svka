@@ -774,11 +774,14 @@ dependencies = [
 name = "svka-daemon"
 version = "0.1.0"
 dependencies = [
+ "blake3",
+ "getrandom 0.3.4",
  "serde",
  "serde_json",
  "svka-analyze",
  "svka-collect-windows",
  "svka-ipc",
+ "svka-journal",
  "svka-model",
  "svka-normalize",
  "svka-state",

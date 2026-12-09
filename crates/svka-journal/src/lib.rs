@@ -144,6 +144,10 @@ pub struct Verification {
 }
 
 pub fn verify(directory: &Path) -> Result<Verification, JournalError> {
+    visit(directory, |_| {})
+}
+
+pub fn visit(directory: &Path, mut each: impl FnMut(&Entry)) -> Result<Verification, JournalError> {
     let mut result = Verification::default();
     let mut previous: Option<(u64, String)> = None;
     for path in segments(directory)? {
@@ -182,6 +186,7 @@ pub fn verify(directory: &Path) -> Result<Verification, JournalError> {
                     entry.sequence, entry.previous
                 )));
             }
+            each(&entry);
             previous = Some((entry.sequence, entry.hash.clone()));
             result.entries += 1;
         }

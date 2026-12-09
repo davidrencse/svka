@@ -1,6 +1,8 @@
 use std::time::Instant;
 use svka_analyze::tables::TableMitm;
 
+use crate::record::FindingJournal;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use svka_collect_windows::Table;
@@ -36,6 +38,8 @@ pub struct DaemonState {
     fold: StreamFold,
     flows: FlowTracker,
     mitm: TableMitm,
+    journal: Option<FindingJournal>,
+    journal_error: Option<String>,
     health: DaemonHealth,
     started: Instant,
 }
@@ -53,9 +57,19 @@ impl DaemonState {
             fold: StreamFold::default(),
             flows: FlowTracker::new(limits),
             mitm: TableMitm::new(),
+            journal: None,
+            journal_error: None,
             health: DaemonHealth::default(),
             started: Instant::now(),
         }
+    }
+
+    pub fn attach_journal(&mut self, journal: FindingJournal) {
+        self.journal = Some(journal);
+    }
+
+    pub fn journal_failed(&mut self, reason: String) {
+        self.journal_error = Some(reason);
     }
 
     pub fn connected(&mut self) {
@@ -89,6 +103,14 @@ impl DaemonState {
             self.fold.push(event);
             self.flows.apply(event);
             self.mitm.apply(event);
+        }
+        if let Some(journal) = &mut self.journal {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |elapsed| {
+                    u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+                });
+            journal.record(&self.mitm.report(), now);
         }
         let count = u64::try_from(events.len()).unwrap_or(u64::MAX);
         self.health.events_received = self.health.events_received.saturating_add(count);
@@ -144,6 +166,8 @@ impl DaemonState {
             "uptime_seconds": self.started.elapsed().as_secs(),
             "health": self.health,
             "limitations": limitations,
+            "journal": self.journal.as_ref().map(|journal| &journal.health),
+            "journal_error": self.journal_error,
             "stream_problems": self.fold.problems.len() as u64 + self.fold.problems_truncated,
             "flows": {
                 "open": report.open.len(),

@@ -1,3 +1,4 @@
+pub mod record;
 pub mod sink;
 pub mod state;
 pub mod workload;
@@ -34,6 +35,8 @@ pub struct Arguments {
     pub any_peer: bool,
     pub full_visibility: bool,
     pub demand: bool,
+    pub journal: Option<String>,
+    pub retention_days: Option<u32>,
 }
 
 pub fn parse(arguments: &[String]) -> Result<Arguments, String> {
@@ -66,6 +69,26 @@ pub fn parse(arguments: &[String]) -> Result<Arguments, String> {
             "--full-visibility" => {
                 parsed.full_visibility = true;
                 index += 1;
+            }
+            "--journal" => {
+                let directory = value(1)?;
+                if directory.contains('"') || !std::path::Path::new(&directory).is_absolute() {
+                    return Err("--journal needs an absolute directory without quotes".to_owned());
+                }
+                parsed.journal = Some(directory);
+                index += 2;
+            }
+            "--retention-days" => {
+                parsed.retention_days = Some(
+                    value(1)?
+                        .parse()
+                        .ok()
+                        .filter(|days: &u32| (1..=3_650).contains(days))
+                        .ok_or_else(|| {
+                            "--retention-days needs a whole number from 1 to 3650".to_owned()
+                        })?,
+                );
+                index += 2;
             }
             "--demand" => {
                 parsed.demand = true;
