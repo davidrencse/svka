@@ -146,6 +146,25 @@ fn recovery() -> (Value, Value, (bool, String), Value, u32, u32) {
     )
 }
 
+fn cli_check() -> Value {
+    let cli = Path::new(env!("CARGO_BIN_EXE_svkad")).with_file_name("svka.exe");
+    if !cli.exists() {
+        return json!({"skipped": "svka.exe was not built alongside the services"});
+    }
+    let (status_ok, status_text) = run(&cli, &["daemon", "status"]);
+    let (flows_ok, flows_text) = run(&cli, &["daemon", "flows", "--json"]);
+    let (tables_ok, tables_text) = run(&cli, &["daemon", "tables"]);
+    assert!(status_ok && status_text.contains("level:"), "{status_text}");
+    assert!(
+        flows_ok
+            && serde_json::from_str::<Value>(&flows_text)
+                .is_ok_and(|value| value["open"].is_array()),
+        "{flows_text}"
+    );
+    assert!(tables_ok && tables_text.contains("routes"), "{tables_text}");
+    json!({"status": status_text, "tables": tables_text})
+}
+
 fn sample(pid: u32) -> (u64, f64) {
     let script = format!(
         "$p = Get-Process -Id {pid}; \"$($p.WorkingSet64) $($p.TotalProcessorTime.TotalSeconds)\""
@@ -297,6 +316,7 @@ fn services_install_stream_recover_and_refuse_other_clients_on_ci_runners() {
         &PeerCheck::Service(DAEMON_SERVICE.to_owned()),
     )
     .expect("flows");
+    let cli = cli_check();
     let collector_sid = account_sid(r"NT SERVICE\svka-collectord").expect("collector sid");
     let refused = connect(COLLECTOR_PIPE, Duration::from_secs(2), &PeerCheck::Any);
     let refused_code = refused.as_ref().err().map(|error| error.code);
@@ -313,6 +333,7 @@ fn services_install_stream_recover_and_refuse_other_clients_on_ci_runners() {
             "counters": flows["counters"],
         },
         "collector_sid": collector_sid,
+        "cli": cli,
         "admin_connect_to_collector_pipe": refused_code,
         "collector_pids": [first_pid, second_pid, third_pid],
         "degraded": degraded,
