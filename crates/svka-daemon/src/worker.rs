@@ -2,7 +2,6 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError, sync_channel};
 use std::thread::JoinHandle;
 
-use serde_json::Value;
 use svka_capture::stream::{StreamPacket, write_header, write_packet};
 use svka_parse::Frame;
 
@@ -35,39 +34,41 @@ pub struct ParserWorker {
     pub dropped: u64,
 }
 
+#[derive(serde::Deserialize)]
+struct Line {
+    #[serde(default)]
+    timestamp_ns: u64,
+    frame: Option<Box<Frame>>,
+    error: Option<String>,
+    done: Option<u64>,
+    stream_error: Option<String>,
+}
+
 #[must_use]
 pub fn decode(line: &str) -> WorkerLine {
-    let Ok(value) = serde_json::from_str::<Value>(line) else {
-        return WorkerLine::Failed("the parser worker wrote a line that is not JSON".to_owned());
+    let parsed = match serde_json::from_str::<Line>(line) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            return WorkerLine::Failed(format!(
+                "the parser worker wrote an unreadable line: {error}"
+            ));
+        }
     };
-    if let Some(done) = value.get("done").and_then(Value::as_u64) {
+    if let Some(done) = parsed.done {
         return WorkerLine::Done(done);
     }
-    if let Some(error) = value.get("stream_error").and_then(Value::as_str) {
-        return WorkerLine::Failed(error.to_owned());
+    if let Some(error) = parsed.stream_error {
+        return WorkerLine::Failed(error);
     }
-    let timestamp_ns = value
-        .get("timestamp_ns")
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
-    if let Some(frame) = value.get("frame") {
-        return match serde_json::from_value::<Frame>(frame.clone()) {
-            Ok(frame) => WorkerLine::Frame {
-                timestamp_ns,
-                frame: Box::new(frame),
-            },
-            Err(error) => WorkerLine::Failed(format!(
-                "the parser worker returned an unreadable frame: {error}"
-            )),
-        };
-    }
-    WorkerLine::Unparsed {
-        timestamp_ns,
-        error: value
-            .get("error")
-            .and_then(Value::as_str)
-            .unwrap_or("unknown")
-            .to_owned(),
+    match parsed.frame {
+        Some(frame) => WorkerLine::Frame {
+            timestamp_ns: parsed.timestamp_ns,
+            frame,
+        },
+        None => WorkerLine::Unparsed {
+            timestamp_ns: parsed.timestamp_ns,
+            error: parsed.error.unwrap_or_else(|| "unknown".to_owned()),
+        },
     }
 }
 
@@ -113,11 +114,15 @@ impl ParserWorker {
             if write_header(&mut output).is_err() {
                 return;
             }
-            while let Ok(packet) = packets.recv() {
-                if write_packet(&mut output, &packet).is_err() {
-                    return;
+            while let Ok(first) = packets.recv() {
+                let mut next = Some(first);
+                while let Some(packet) = next.take() {
+                    if write_packet(&mut output, &packet).is_err() {
+                        return;
+                    }
+                    next = packets.try_recv().ok();
                 }
-                if packets.try_recv().is_err() && output.flush().is_err() {
+                if output.flush().is_err() {
                     return;
                 }
             }
