@@ -25,6 +25,7 @@ alternatives:
   - {option: Parse in svkad, rejected_because: a parser defect would expose the journal secret, baselines, and capture key held by svkad}
   - {option: Low integrity or restricted token child without AppContainer, rejected_because: weaker object namespace and network isolation than AppContainer and no measured benefit}
   - {option: Wasm runtime in process, rejected_because: adds a large runtime dependency and still shares the address space of svkad}
+full_frame_measurement: {date: 2026-12-09, run: 48358767153, build: debug, frames: 50000, in_process_frames_per_second: 383900, child_process_frames_per_second: 37068, appcontainer_frames_per_second: 26290, note: the worker returns each parsed frame as one JSON line and svkad decodes it, so serialization rather than the sandbox dominates; all 50000 frames matched in process parsing}
 open_questions:
   - Throughput with a release build and batched result framing at Npcap rates
   - Whether a job object with a memory limit and active process limit of one should wrap the worker
