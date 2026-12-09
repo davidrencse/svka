@@ -1,0 +1,47 @@
+[package]
+name = "svka-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+authors = ["David Ren"]
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+serde_json = "1.0.157"
+svka-collect-windows = { path = "../crates/svka-collect-windows" }
+svka-model = { path = "../crates/svka-model" }
+svka-normalize = { path = "../crates/svka-normalize" }
+
+[workspace]
+
+[[bin]]
+name = "kernel_network"
+path = "fuzz_targets/kernel_network.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dns_query"
+path = "fuzz_targets/dns_query.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "kernel_process"
+path = "fuzz_targets/kernel_process.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "event_stream"
+path = "fuzz_targets/event_stream.rs"
+test = false
+doc = false
+bench = false

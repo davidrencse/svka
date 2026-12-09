@@ -35,6 +35,32 @@ jobs:
           name: evidence-${{ matrix.os }}
           path: evidence/
           if-no-files-found: warn
+  fuzz:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: nightly
+        run: rustup toolchain install nightly --profile minimal
+      - name: cargo-fuzz
+        run: cargo install cargo-fuzz --locked
+      - name: fuzz
+        run: cargo xtask verify --profile full --gate G-FUZZ
+        env:
+          SVKA_FUZZ_SECONDS: "60"
+      - name: crashes
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts/
+          if-no-files-found: ignore
+      - name: evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: evidence-fuzz
+          path: evidence/
+          if-no-files-found: warn
   deny:
     runs-on: ubuntu-latest
     steps:

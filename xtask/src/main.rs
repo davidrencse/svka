@@ -1,4 +1,5 @@
 mod evidence;
+mod fuzz;
 mod gates;
 mod replay;
 mod scan;

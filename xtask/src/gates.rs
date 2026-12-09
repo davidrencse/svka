@@ -170,7 +170,36 @@ fn run_gate(root: &Path, files: &[String], gate_id: &str) -> Outcome {
         "G-VET" if cargo_subcommand_available(root, "vet") => run_cargo(root, &["vet"]),
         "G-VET" => Outcome::not_run("cargo-vet is not installed"),
         "G-REPLAY" => replay_gate(root),
+        "G-FUZZ" => fuzz_gate(root),
         _ => Outcome::not_run("gate is not implemented yet in this milestone"),
+    }
+}
+
+fn fuzz_gate(root: &Path) -> Outcome {
+    if crate::fuzz::targets(root).is_empty() {
+        return Outcome::not_run("no fuzz targets under fuzz/fuzz_targets");
+    }
+    if !crate::fuzz::available(root) {
+        return Outcome::not_run("cargo-fuzz with a nightly toolchain is not installed");
+    }
+    match crate::fuzz::run(root) {
+        Ok(run) => {
+            let mut outcome = Outcome::from_problems(&run.failures, run.targets.len());
+            if let Some(metrics) = outcome.metrics.as_mut() {
+                metrics.insert("seconds_per_target".to_owned(), Value::from(run.seconds));
+                metrics.insert("targets".to_owned(), Value::from(run.targets.clone()));
+            }
+            outcome.command = Some(run.command);
+            outcome.output = run.output;
+            outcome
+        }
+        Err(message) => Outcome {
+            status: GateStatus::Error,
+            command: Some("rustup run nightly cargo fuzz".to_owned()),
+            exit_code: None,
+            output: message,
+            metrics: None,
+        },
     }
 }
 
