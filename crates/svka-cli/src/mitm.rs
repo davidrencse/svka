@@ -75,6 +75,73 @@ fn render_dhcp(report: &MitmReport, out: &mut String) {
     }
 }
 
+fn render_tail(report: &MitmReport, out: &mut String) {
+    for finding in &report.dns {
+        let _ = writeln!(
+            out,
+            "{} {} confidence: answers for {} indicators {}",
+            finding.detection_id,
+            level(finding.confidence),
+            finding.name,
+            names(&finding.indicators)
+        );
+        for event in &finding.evidence {
+            let addresses: Vec<String> = event.addresses.iter().map(ToString::to_string).collect();
+            let _ = writeln!(
+                out,
+                "  {:?} {} [{}]",
+                event.indicator,
+                event.detail,
+                addresses.join(", ")
+            );
+        }
+    }
+    for finding in &report.proxies {
+        for change in &finding.changes {
+            let _ = writeln!(
+                out,
+                "{} suspected: {} changed from {} to {}",
+                finding.detection_id,
+                change.setting,
+                if change.before.is_empty() {
+                    "unset"
+                } else {
+                    &change.before
+                },
+                change.after
+            );
+        }
+    }
+    for finding in &report.routes {
+        for change in &finding.changes {
+            let _ = writeln!(
+                out,
+                "{} suspected: {} traffic now leaves interface {} via {} instead of interface {} via {}",
+                finding.detection_id,
+                finding.class,
+                change.after.interface,
+                change.after.next_hop,
+                change.before.interface,
+                change.before.next_hop
+            );
+        }
+    }
+    for finding in &report.redirects {
+        let redirect = &finding.redirect;
+        let _ = writeln!(
+            out,
+            "{} {} confidence: redirect from {} to gateway {}{}",
+            finding.detection_id,
+            level(finding.confidence),
+            redirect.from,
+            redirect.new_gateway,
+            redirect
+                .destination
+                .map_or_else(String::new, |target| format!(" for {target}"))
+        );
+    }
+}
+
 pub fn render(report: &MitmReport, frames: u64, failures: &BTreeMap<ParseError, u64>) -> String {
     let mut out = String::new();
     let counters = &report.counters;
@@ -125,54 +192,7 @@ pub fn render(report: &MitmReport, frames: u64, failures: &BTreeMap<ParseError, 
             );
         }
     }
-    for finding in &report.dns {
-        let _ = writeln!(
-            out,
-            "{} {} confidence: answers for {} indicators {}",
-            finding.detection_id,
-            level(finding.confidence),
-            finding.name,
-            names(&finding.indicators)
-        );
-        for event in &finding.evidence {
-            let addresses: Vec<String> = event.addresses.iter().map(ToString::to_string).collect();
-            let _ = writeln!(
-                out,
-                "  {:?} {} [{}]",
-                event.indicator,
-                event.detail,
-                addresses.join(", ")
-            );
-        }
-    }
-    for finding in &report.routes {
-        for change in &finding.changes {
-            let _ = writeln!(
-                out,
-                "{} suspected: {} traffic now leaves interface {} via {} instead of interface {} via {}",
-                finding.detection_id,
-                finding.class,
-                change.after.interface,
-                change.after.next_hop,
-                change.before.interface,
-                change.before.next_hop
-            );
-        }
-    }
-    for finding in &report.redirects {
-        let redirect = &finding.redirect;
-        let _ = writeln!(
-            out,
-            "{} {} confidence: redirect from {} to gateway {}{}",
-            finding.detection_id,
-            level(finding.confidence),
-            redirect.from,
-            redirect.new_gateway,
-            redirect
-                .destination
-                .map_or_else(String::new, |target| format!(" for {target}"))
-        );
-    }
+    render_tail(report, &mut out);
     out
 }
 

@@ -57,6 +57,14 @@ impl TableMitm {
             EventKind::Route => self.route(event, at_ms),
             EventKind::Link => self.link(event),
             EventKind::Dns => self.dns(event, at_ms),
+            EventKind::ProxyConfig => {
+                if event.operation != Some(EventOperation::Delete)
+                    && event.payload.get("table").and_then(Value::as_str) == Some("proxy")
+                    && let Some(fields) = event.payload.get("row").and_then(Value::as_object)
+                {
+                    self.engine.proxy.observe(fields, at_ms);
+                }
+            }
             _ => {}
         }
     }

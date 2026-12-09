@@ -205,3 +205,35 @@ fn a_route_change_right_after_an_adapter_appears_is_explained() {
     }
     assert!(mitm.report().routes.is_empty());
 }
+
+fn proxy(user_proxy: &str, pac: &str) -> Value {
+    let mut row = json!({"user_auto_detect": false});
+    if !user_proxy.is_empty() {
+        row["user_proxy"] = json!(user_proxy);
+    }
+    if !pac.is_empty() {
+        row["user_auto_config_url"] = json!(pac);
+    }
+    row
+}
+
+#[test]
+fn d_proxy_01_a_proxy_appearing_after_the_baseline() {
+    let mut stream = Stream::new();
+    let clean = [proxy("", "")];
+    let hijacked = [proxy("192.168.7.66:8080", "http://192.168.7.66/wpad.dat")];
+    stream.baseline(Table::Proxy, &clean);
+    stream.change(Table::Proxy, &clean, &hijacked, 1_000);
+    stream.change(Table::Proxy, &hijacked, &clean, 1_000);
+    let report = replay(&stream).report();
+    assert_eq!(report.proxies.len(), 1);
+    let settings: Vec<&str> = report.proxies[0]
+        .changes
+        .iter()
+        .map(|change| change.setting.as_str())
+        .collect();
+    assert_eq!(settings, vec!["user_proxy", "user_auto_config_url"]);
+    let mut steady = Stream::new();
+    steady.baseline(Table::Proxy, &[proxy("proxy.corp.example:3128", "")]);
+    assert!(replay(&steady).report().proxies.is_empty());
+}
