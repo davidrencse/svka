@@ -16,6 +16,7 @@ svka-collect-windows = { path = "../crates/svka-collect-windows" }
 svka-ipc = { path = "../crates/svka-ipc" }
 svka-model = { path = "../crates/svka-model" }
 svka-normalize = { path = "../crates/svka-normalize" }
+svka-parse = { path = "../crates/svka-parse" }
 
 [workspace]
 
@@ -57,6 +58,34 @@ bench = false
 [[bin]]
 name = "firewall_change"
 path = "fuzz_targets/firewall_change.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "packet_frame"
+path = "fuzz_targets/packet_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dns_message"
+path = "fuzz_targets/dns_message.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dhcp_message"
+path = "fuzz_targets/dhcp_message.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ndp_message"
+path = "fuzz_targets/ndp_message.rs"
 test = false
 doc = false
 bench = false

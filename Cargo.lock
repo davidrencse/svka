@@ -735,6 +735,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "svka-parse"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "svka-state"
 version = "0.1.0"
 dependencies = [

@@ -217,6 +217,7 @@ dependencies = [
  "svka-ipc",
  "svka-model",
  "svka-normalize",
+ "svka-parse",
 ]
 
 [[package]]
@@ -246,6 +247,13 @@ dependencies = [
  "serde_json",
  "svka-collect-windows",
  "svka-model",
+]
+
+[[package]]
+name = "svka-parse"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]
