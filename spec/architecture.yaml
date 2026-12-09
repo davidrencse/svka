@@ -279,9 +279,9 @@ components:
     crate: svka-cli
     responsibilities: [Command surface, output modes, one-shot pipeline in DM-ONESHOT]
     commands_m1: [inspect, connections, routes, interfaces, listening, dns, firewall, findings, explain, health, replay]
-    commands_implemented: [inspect, findings, explain, health, path, interfaces, routes, neighbors, connections, listening, firewall, dns, proxy, hosts, processes, snapshot, replay, baseline, daemon, monitor, events, flows, mitm, roots, journal]
+    commands_implemented: [inspect, findings, explain, health, path, interfaces, routes, neighbors, connections, listening, firewall, dns, proxy, hosts, processes, snapshot, replay, baseline, daemon, monitor, events, flows, mitm, roots, journal, daemon capture]
     boot_identity: Derived from the Windows registry boot counter (PrefetchParameters BootId) combined with MachineGuid and hashed with BLAKE3 so the machine GUID is never stored; falls back to boot time rounded to the minute, and the source is recorded with every snapshot.
-    commands_later: [capture status, capture purge, capture export, contents, sent, exposure, observers, trust, topology, verify, policy]
+    commands_later: [capture purge, capture export, contents, sent, exposure, observers, trust, topology, verify, policy]
   - id: C-ACTIVE
     crate: svka-active
     milestone: M8

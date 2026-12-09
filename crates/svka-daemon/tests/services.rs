@@ -196,7 +196,12 @@ fn cli_check() -> Value {
         "{flows_text}"
     );
     assert!(tables_ok && tables_text.contains("routes"), "{tables_text}");
-    json!({"status": status_text, "tables": tables_text, "mitm": mitm_text})
+    let (capture_ok, capture_text) = run(&cli, &["daemon", "capture"]);
+    assert!(
+        capture_ok && capture_text.contains("segments") && status_text.contains("capture store:"),
+        "{capture_text}\n{status_text}"
+    );
+    json!({"status": status_text, "tables": tables_text, "mitm": mitm_text, "capture": capture_text})
 }
 
 fn sample(pid: u32) -> (u64, f64) {

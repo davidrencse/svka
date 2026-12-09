@@ -244,6 +244,17 @@ fn relayed_packets_are_kept_in_the_capture_store_only_when_enabled() {
     assert_eq!(capture["state"]["stored"], 2, "{capture}");
     assert_eq!(capture["state"]["skipped_link_type"], 1, "{capture}");
     assert_eq!(capture["store"]["packets_written"], 2, "{capture}");
+    let listed = state.answer("capture").expect("capture");
+    let segments = listed["segments"].as_array().expect("segments");
+    assert_eq!(segments.len(), 1, "{listed}");
+    assert_eq!(segments[0]["packets"], 2, "{listed}");
+    assert_eq!(segments[0]["first_ns"], base, "{listed}");
+    assert!(!listed.to_string().contains("\"data\""), "{listed}");
+    assert!(
+        without.answer("capture").expect("capture")["segments"]
+            .as_array()
+            .is_some_and(Vec::is_empty)
+    );
     drop(state);
 
     let mut reopened =
@@ -259,10 +270,14 @@ fn relayed_packets_are_kept_in_the_capture_store_only_when_enabled() {
 
 #[test]
 fn capture_arguments() {
+    let absolute = std::env::temp_dir()
+        .join("svka-capture")
+        .to_string_lossy()
+        .into_owned();
     let arguments: Vec<String> = [
         "service",
         "--capture",
-        "C:\\ProgramData\\svka-capture",
+        absolute.as_str(),
         "--capture-max-gib",
         "2",
         "--capture-max-hours",
@@ -273,16 +288,13 @@ fn capture_arguments() {
     .collect();
     let parsed = svka_daemon::parse(&arguments).expect("parse");
     let (directory, caps) = svka_daemon::capture_config(&parsed).expect("capture");
-    assert_eq!(
-        directory,
-        std::path::PathBuf::from("C:\\ProgramData\\svka-capture")
-    );
+    assert_eq!(directory, std::path::PathBuf::from(&absolute));
     assert_eq!(caps.size_bytes, 2 << 30);
     assert_eq!(caps.age_ns, 6 * 3_600 * 1_000_000_000);
     let defaults = svka_daemon::parse(&[
         "service".to_owned(),
         "--capture".to_owned(),
-        "C:\\x".to_owned(),
+        absolute.clone(),
     ])
     .expect("parse");
     let (_, caps) = svka_daemon::capture_config(&defaults).expect("capture");

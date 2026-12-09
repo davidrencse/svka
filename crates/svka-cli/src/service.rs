@@ -4,7 +4,7 @@ use std::process::ExitCode;
 use serde_json::Value;
 use svka_state::flows::FlowReport;
 
-const METHODS: [&str; 4] = ["status", "tables", "flows", "mitm"];
+const METHODS: [&str; 5] = ["status", "tables", "flows", "mitm", "capture"];
 
 #[cfg(windows)]
 fn ask(method: &str) -> Result<Value, String> {
@@ -65,6 +65,28 @@ pub fn render_status(status: &Value) -> String {
         "flows: {} open, {} closed",
         status["flows"]["open"], status["flows"]["closed"]
     );
+    let packets = &status["packets"];
+    if packets["received"].as_u64().unwrap_or(0) > 0 || !packets["parser_error"].is_null() {
+        let _ = writeln!(
+            output,
+            "packets: {} received, {} parsed, {} unparsed, {} dropped",
+            packets["received"], packets["parsed"], packets["unparsed"], packets["dropped"]
+        );
+    }
+    if !packets["parser_error"].is_null() {
+        let _ = writeln!(output, "packet parser: {}", text(&packets["parser_error"]));
+    }
+    let capture = &status["capture"]["state"];
+    if capture["enabled"] == true {
+        let _ = writeln!(
+            output,
+            "capture store: {} packets stored, {} write failures",
+            capture["stored"], capture["write_failures"]
+        );
+        if !capture["error"].is_null() {
+            let _ = writeln!(output, "capture store error: {}", text(&capture["error"]));
+        }
+    }
     if !health["last_error"].is_null() {
         let _ = writeln!(output, "last error: {}", text(&health["last_error"]));
     }
@@ -75,6 +97,54 @@ pub fn render_status(status: &Value) -> String {
             text(&limitation["source"]),
             text(&limitation["reason"])
         );
+    }
+    output
+}
+
+pub fn render_capture(capture: &Value) -> String {
+    let state = &capture["state"];
+    if state["enabled"] != true {
+        return "the capture store is off; start svkad with --capture DIR to keep packets\n"
+            .to_owned();
+    }
+    let mut output = String::new();
+    if !state["error"].is_null() {
+        let _ = writeln!(output, "capture store error: {}", text(&state["error"]));
+    }
+    let store = &capture["store"];
+    let _ = writeln!(
+        output,
+        "{} segments, {} bytes, {} packets stored, {} skipped for link type, {} write failures, {} segments deleted for age, {} for size",
+        store["segments"],
+        store["bytes"],
+        state["stored"],
+        state["skipped_link_type"],
+        state["write_failures"],
+        store["segments_deleted_for_age"],
+        store["segments_deleted_for_size"]
+    );
+    for limitation in store["limitations"].as_array().into_iter().flatten() {
+        let _ = writeln!(output, "limitation: {}", text(limitation));
+    }
+    let rows: Vec<Vec<String>> = capture["segments"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|segment| {
+            vec![
+                text(&segment["name"]),
+                segment["packets"].to_string(),
+                segment["bytes"].to_string(),
+                crate::render::unix_ns(segment["first_ns"].as_u64().unwrap_or(0)),
+                crate::render::unix_ns(segment["last_ns"].as_u64().unwrap_or(0)),
+            ]
+        })
+        .collect();
+    if !rows.is_empty() {
+        output.push_str(&crate::render::table(
+            &["segment", "packets", "bytes", "first", "last"],
+            &rows,
+        ));
     }
     output
 }
@@ -129,6 +199,7 @@ pub fn command(positional: &[String], json: bool) -> ExitCode {
     let rendered = match method {
         "status" => render_status(&value),
         "tables" => render_tables(&value),
+        "capture" => render_capture(&value),
         "mitm" => match serde_json::from_value::<svka_analyze::mitm::MitmReport>(value) {
             Ok(report) => crate::mitm::render(
                 &report,

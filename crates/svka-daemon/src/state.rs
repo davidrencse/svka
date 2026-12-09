@@ -426,8 +426,13 @@ impl DaemonState {
             "tables" => Ok(self.tables()),
             "flows" => serde_json::to_value(self.flows.report()).map_err(|error| error.to_string()),
             "mitm" => serde_json::to_value(self.mitm.report()).map_err(|error| error.to_string()),
+            "capture" => Ok(json!({
+                "state": self.capture_state,
+                "store": self.capture.as_ref().map(|store| &store.health),
+                "segments": self.capture.as_ref().map(CaptureStore::segments).unwrap_or_default(),
+            })),
             other => Err(format!(
-                "unknown method {other}; use status, tables, flows, or mitm"
+                "unknown method {other}; use status, tables, flows, mitm, or capture"
             )),
         }
     }

@@ -10,6 +10,19 @@ use svka_collect_windows::{
     WfpState,
 };
 
+#[must_use]
+pub fn unix_ns(timestamp_ns: u64) -> String {
+    let unix_ms = timestamp_ns / 1_000_000;
+    let (year, month, day) = svka_journal::civil_date(unix_ms);
+    let seconds_of_day = (unix_ms / 1_000) % 86_400;
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02} UTC",
+        seconds_of_day / 3_600,
+        seconds_of_day / 60 % 60,
+        seconds_of_day % 60
+    )
+}
+
 pub fn table(headers: &[&str], rows: &[Vec<String>]) -> String {
     let mut widths: Vec<usize> = headers
         .iter()
