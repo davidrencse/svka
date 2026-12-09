@@ -15,7 +15,8 @@ use windows::core::{GUID, HSTRING, PCWSTR, PWSTR};
 
 use crate::etw_decode::{
     DNS_CLIENT_PROVIDER, KERNEL_NETWORK_KEYWORD_IPV4, KERNEL_NETWORK_KEYWORD_IPV6,
-    KERNEL_NETWORK_PROVIDER, TraceEvent, decode_dns_query, decode_kernel_network,
+    KERNEL_NETWORK_PROVIDER, KERNEL_PROCESS_KEYWORD_PROCESS, KERNEL_PROCESS_PROVIDER, TraceEvent,
+    decode_dns_query, decode_kernel_network, decode_kernel_process,
 };
 
 const SESSION_NAME: &str = "svka-monitor-kernel-network";
@@ -75,6 +76,8 @@ unsafe extern "system" fn on_event(record: *mut EVENT_RECORD) {
     let id = header.EventDescriptor.Id;
     let event = if header.ProviderId == GUID::from_u128(KERNEL_NETWORK_PROVIDER) {
         decode_kernel_network(id, data, header.TimeStamp).map(TraceEvent::Connection)
+    } else if header.ProviderId == GUID::from_u128(KERNEL_PROCESS_PROVIDER) {
+        decode_kernel_process(id, data, header.TimeStamp)
     } else if header.ProviderId == GUID::from_u128(DNS_CLIENT_PROVIDER) {
         decode_dns_query(id, header.ProcessId, data, header.TimeStamp).map(TraceEvent::DnsQuery)
     } else {
@@ -161,6 +164,11 @@ impl EventTrace {
             KERNEL_NETWORK_KEYWORD_IPV4 | KERNEL_NETWORK_KEYWORD_IPV6,
         );
         let dns_status = enable(control, DNS_CLIENT_PROVIDER, u64::MAX);
+        let process_status = enable(
+            control,
+            KERNEL_PROCESS_PROVIDER,
+            KERNEL_PROCESS_KEYWORD_PROCESS,
+        );
         let mut trace = Self {
             control,
             trace: PROCESSTRACE_HANDLE {
@@ -180,6 +188,12 @@ impl EventTrace {
             return Err(EtwError {
                 stage: "enable_dns_client",
                 code: dns_status,
+            });
+        }
+        if process_status != 0 {
+            return Err(EtwError {
+                stage: "enable_kernel_process",
+                code: process_status,
             });
         }
         let mut logfile = EVENT_TRACE_LOGFILEW {

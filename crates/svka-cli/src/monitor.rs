@@ -105,13 +105,13 @@ pub fn run(options: &Options) -> ExitCode {
         Ok(trace) => Some(trace),
         Err(error) if error.needs_elevation => {
             eprintln!(
-                "visibility: per-process connection and DNS events need administrator rights; sockets are still seen by polling"
+                "visibility: per-process connection, DNS, and process events need administrator rights; sockets are still seen by polling"
             );
             None
         }
         Err(error) => {
             eprintln!(
-                "visibility: connection and DNS event trace unavailable ({} failed with Windows error {}); sockets are still seen by polling",
+                "visibility: connection, DNS, and process event trace unavailable ({} failed with Windows error {}); sockets are still seen by polling",
                 error.stage, error.code
             );
             None
@@ -224,6 +224,8 @@ pub fn summary_json(folded: &StreamFold, errors: &[String]) -> Value {
         "events": folded.events,
         "connection_events": folded.connections,
         "dns_events": folded.dns_queries,
+        "process_starts": folded.process_starts,
+        "process_exits": folded.process_exits,
         "tables": tables,
         "problems": folded.problems.iter().map(ToString::to_string).collect::<Vec<_>>(),
         "unreadable_lines": errors,
@@ -234,8 +236,12 @@ pub fn summary(folded: &StreamFold, errors: &[String]) -> String {
     let mut output = String::new();
     let _ = writeln!(
         output,
-        "{} events, {} per-process connection events, {} DNS query events",
-        folded.events, folded.connections, folded.dns_queries
+        "{} events, {} per-process connection events, {} DNS query events, {} process starts, {} process exits",
+        folded.events,
+        folded.connections,
+        folded.dns_queries,
+        folded.process_starts,
+        folded.process_exits
     );
     let rows: Vec<Vec<String>> = Table::ALL
         .iter()

@@ -9,6 +9,10 @@ pub const KERNEL_NETWORK_KEYWORD_IPV4: u64 = 0x10;
 pub const KERNEL_NETWORK_KEYWORD_IPV6: u64 = 0x20;
 pub const DNS_CLIENT_PROVIDER: u128 = 0x1c95_126e_7eea_49a9_a3fe_a378_b03d_db4d;
 pub const DNS_QUERY_COMPLETED: u16 = 3008;
+pub const KERNEL_PROCESS_PROVIDER: u128 = 0x22fb_2cd6_0e7b_422b_a0c7_2fad_1fd0_e716;
+pub const KERNEL_PROCESS_KEYWORD_PROCESS: u64 = 0x10;
+pub const PROCESS_START: u16 = 1;
+pub const PROCESS_STOP: u16 = 2;
 const MAX_TEXT_UNITS: usize = 4096;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -46,10 +50,66 @@ pub struct DnsQueryEvent {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProcessStartEvent {
+    pub pid: u32,
+    pub creation_100ns: u64,
+    pub parent_pid: u32,
+    pub session_id: u32,
+    pub image_name: String,
+    pub observed_100ns: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProcessStopEvent {
+    pub pid: u32,
+    pub creation_100ns: u64,
+    pub exit_100ns: u64,
+    pub exit_code: u32,
+    pub observed_100ns: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "source", rename_all = "snake_case")]
 pub enum TraceEvent {
     Connection(ConnectionEvent),
     DnsQuery(DnsQueryEvent),
+    ProcessStart(ProcessStartEvent),
+    ProcessStop(ProcessStopEvent),
+}
+
+#[must_use]
+pub fn decode_kernel_process(
+    event_id: u16,
+    data: &[u8],
+    observed_100ns: i64,
+) -> Option<TraceEvent> {
+    let pid = u32::from_le_bytes(bytes::<4>(data, 0)?);
+    let creation_100ns = u64::from_le_bytes(bytes::<8>(data, 4)?);
+    match event_id {
+        PROCESS_START => {
+            let parent_pid = u32::from_le_bytes(bytes::<4>(data, 12)?);
+            let session_id = u32::from_le_bytes(bytes::<4>(data, 16)?);
+            let (image_name, _) = text(data, 24)?;
+            Some(TraceEvent::ProcessStart(ProcessStartEvent {
+                pid,
+                creation_100ns,
+                parent_pid,
+                session_id,
+                image_name,
+                observed_100ns,
+            }))
+        }
+        PROCESS_STOP => Some(TraceEvent::ProcessStop(ProcessStopEvent {
+            pid,
+            creation_100ns,
+            exit_100ns: u64::from_le_bytes(bytes::<8>(data, 12)?),
+            exit_code: u32::from_le_bytes(bytes::<4>(data, 20)?),
+            observed_100ns,
+        })),
+        _ => None,
+    }
 }
 
 fn text(data: &[u8], offset: usize) -> Option<(String, usize)> {
@@ -236,6 +296,38 @@ mod tests {
             .flat_map(u16::to_le_bytes)
             .collect();
         assert!(decode_dns_query(3008, 1, &unterminated, 0).is_none());
+    }
+
+    #[test]
+    fn decodes_process_start_and_stop() {
+        let mut start = Vec::new();
+        start.extend_from_slice(&120u32.to_le_bytes());
+        start.extend_from_slice(&900u64.to_le_bytes());
+        start.extend_from_slice(&4u32.to_le_bytes());
+        start.extend_from_slice(&1u32.to_le_bytes());
+        start.extend_from_slice(&0u32.to_le_bytes());
+        start.extend_from_slice(&wide(r"\Device\HarddiskVolume3\Windows\System32\cmd.exe"));
+        start.extend_from_slice(&[0; 8]);
+        let Some(TraceEvent::ProcessStart(event)) = decode_kernel_process(1, &start, 3) else {
+            panic!("start decodes");
+        };
+        assert_eq!((event.pid, event.parent_pid, event.session_id), (120, 4, 1));
+        assert_eq!(event.creation_100ns, 900);
+        assert!(event.image_name.ends_with("cmd.exe"));
+        for length in 0..26 {
+            assert!(decode_kernel_process(1, &start[..length], 3).is_none());
+        }
+        let mut stop = Vec::new();
+        stop.extend_from_slice(&120u32.to_le_bytes());
+        stop.extend_from_slice(&900u64.to_le_bytes());
+        stop.extend_from_slice(&950u64.to_le_bytes());
+        stop.extend_from_slice(&3u32.to_le_bytes());
+        let Some(TraceEvent::ProcessStop(event)) = decode_kernel_process(2, &stop, 4) else {
+            panic!("stop decodes");
+        };
+        assert_eq!((event.exit_100ns, event.exit_code), (950, 3));
+        assert!(decode_kernel_process(2, &stop[..23], 4).is_none());
+        assert!(decode_kernel_process(5, &stop, 4).is_none());
     }
 
     #[test]

@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use svka_collect_windows::{
-    ChangeKind, ConnectionEvent, DnsQueryEvent, RowChange, Table, TableFailure, TableState,
-    TraceEvent,
+    ChangeKind, ConnectionEvent, DnsQueryEvent, ProcessStartEvent, ProcessStopEvent, RowChange,
+    Table, TableFailure, TableState, TraceEvent,
 };
 use svka_model::{
     BootId, EventKind, EventOperation, NetworkEvent, SCHEMA_VERSION, SchemaVersion, SourceClock,
@@ -110,6 +110,10 @@ impl Sequencer {
                 (EventKind::SocketLifecycle, serde_json::to_value(connection))
             }
             TraceEvent::DnsQuery(query) => (EventKind::Dns, serde_json::to_value(query)),
+            TraceEvent::ProcessStart(start) => {
+                (EventKind::ProcessExec, serde_json::to_value(start))
+            }
+            TraceEvent::ProcessStop(stop) => (EventKind::ProcessExit, serde_json::to_value(stop)),
         };
         let payload = match value {
             Ok(Value::Object(map)) => map,
@@ -189,6 +193,8 @@ pub struct StreamFold {
     pub events: u64,
     pub connections: u64,
     pub dns_queries: u64,
+    pub process_starts: u64,
+    pub process_exits: u64,
     pub problems: Vec<StreamProblem>,
 }
 
@@ -230,12 +236,23 @@ pub fn fold(events: &[NetworkEvent]) -> StreamFold {
             }
         }
         previous = Some(event);
-        if matches!(event.kind, EventKind::SocketLifecycle | EventKind::Dns) {
+        if matches!(
+            event.kind,
+            EventKind::SocketLifecycle
+                | EventKind::Dns
+                | EventKind::ProcessExec
+                | EventKind::ProcessExit
+        ) {
             let payload = Value::Object(event.payload.clone());
-            let decoded = if event.kind == EventKind::Dns {
-                serde_json::from_value::<DnsQueryEvent>(payload).map(|_| &mut result.dns_queries)
-            } else {
-                serde_json::from_value::<ConnectionEvent>(payload).map(|_| &mut result.connections)
+            let decoded = match event.kind {
+                EventKind::Dns => serde_json::from_value::<DnsQueryEvent>(payload)
+                    .map(|_| &mut result.dns_queries),
+                EventKind::ProcessExec => serde_json::from_value::<ProcessStartEvent>(payload)
+                    .map(|_| &mut result.process_starts),
+                EventKind::ProcessExit => serde_json::from_value::<ProcessStopEvent>(payload)
+                    .map(|_| &mut result.process_exits),
+                _ => serde_json::from_value::<ConnectionEvent>(payload)
+                    .map(|_| &mut result.connections),
             };
             match decoded {
                 Ok(counter) => *counter = counter.saturating_add(1),

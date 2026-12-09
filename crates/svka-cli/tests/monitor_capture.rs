@@ -62,6 +62,7 @@ fn pair(
 struct Exercise {
     port: u16,
     client_port: u16,
+    child_pid: u32,
 }
 
 fn exercise() -> Exercise {
@@ -75,13 +76,23 @@ fn exercise() -> Exercise {
     let (server, _) = listener.accept().expect("accept");
     let client_port = client.local_addr().expect("client address").port();
     powershell("Resolve-DnsName -Name github.com -Type A -DnsOnly | Out-Null");
+    let mut child = Command::new("cmd.exe")
+        .args(["/c", "exit", "3"])
+        .spawn()
+        .expect("start child");
+    let child_pid = child.id();
+    let _ = child.wait();
     std::thread::sleep(Duration::from_secs(4));
     loopback_route("Remove-NetRoute");
     powershell("Remove-NetFirewallRule -Name svka-monitor-check");
     drop(client);
     drop(server);
     drop(listener);
-    Exercise { port, client_port }
+    Exercise {
+        port,
+        client_port,
+        child_pid,
+    }
 }
 
 fn lifecycle(events: &[Value], action: &str, local: u16, remote: u16) -> Option<u64> {
@@ -118,23 +129,51 @@ fn check(events: &[Value], exercise: &Exercise) -> (String, bool) {
         .find(|event| event["kind"] == "dns")
         .map(|event| event["payload"].to_string())
         .unwrap_or_default();
+    let started = events.iter().find(|event| {
+        event["kind"] == "process_exec"
+            && event["payload"]["pid"] == exercise.child_pid
+            && event["payload"]["parent_pid"] == std::process::id()
+            && event["payload"]["image_name"]
+                .as_str()
+                .is_some_and(|name| name.to_ascii_lowercase().ends_with("cmd.exe"))
+    });
+    let exited = events.iter().find(|event| {
+        event["kind"] == "process_exit"
+            && event["payload"]["pid"] == exercise.child_pid
+            && event["payload"]["exit_code"] == 3
+    });
+    let same_process = match (started, exited) {
+        (Some(start), Some(exit)) => {
+            start["payload"]["creation_100ns"] == exit["payload"]["creation_100ns"]
+        }
+        _ => false,
+    };
+    let process_sample = events
+        .iter()
+        .find(|event| event["kind"] == "process_exec")
+        .map(|event| event["payload"].to_string())
+        .unwrap_or_default();
     let lifecycle_total = events
         .iter()
         .filter(|event| event["kind"] == "socket_lifecycle")
         .count();
     let ordered = |(added, removed): (Option<u64>, Option<u64>)| added.is_some() && added < removed;
     let report = format!(
-        "{} events; route {routes:?}; listener port {} {sockets:?}; firewall rule {rules:?}; {lifecycle_total} connection events, connect {connected:?} accept {accepted:?} from client port {}; github.com query {dns:?}; first dns payload {dns_sample}",
+        "{} events; route {routes:?}; listener port {} {sockets:?}; firewall rule {rules:?}; {lifecycle_total} connection events, connect {connected:?} accept {accepted:?} from client port {}; github.com query {dns:?}; first dns payload {dns_sample}; child {} start {} exit {} same creation time {same_process}; first process payload {process_sample}",
         events.len(),
         exercise.port,
-        exercise.client_port
+        exercise.client_port,
+        exercise.child_pid,
+        started.is_some(),
+        exited.is_some()
     );
     let passed = ordered(routes)
         && ordered(sockets)
         && ordered(rules)
         && connected.is_some()
         && accepted.is_some()
-        && dns.is_some();
+        && dns.is_some()
+        && same_process;
     (report, passed)
 }
 
