@@ -69,6 +69,11 @@ fn install_copy(directory: &Path, source: &str) -> PathBuf {
     target
 }
 
+fn journal_directory() -> PathBuf {
+    let data = std::env::var("ProgramData").expect("ProgramData");
+    Path::new(&data).join("svka-ci-journal")
+}
+
 fn install_services(capture: &Path) -> (Installed, String) {
     let program_files = std::env::var("ProgramFiles").expect("Program Files");
     let directory = Path::new(&program_files).join("svka-ci");
@@ -81,7 +86,17 @@ fn install_services(capture: &Path) -> (Installed, String) {
     let _ = run(&installed.collector, &["uninstall"]);
     let (ok, text) = run(&installed.collector, &["install", "--demand"]);
     assert!(ok, "collector install: {text}");
-    let (ok, text) = run(&installed.daemon, &["install", "--demand"]);
+    let journal = journal_directory();
+    let _ = std::fs::remove_dir_all(&journal);
+    let (ok, text) = run(
+        &installed.daemon,
+        &[
+            "install",
+            "--demand",
+            "--journal",
+            &journal.to_string_lossy(),
+        ],
+    );
     assert!(ok, "daemon install: {text}");
     let configuration = format!(
         "{}\n{}\n{}\n{}\n{}\n{}",
@@ -310,6 +325,12 @@ fn services_install_stream_recover_and_refuse_other_clients_on_ci_runners() {
         },
     );
     std::thread::sleep(Duration::from_secs(5));
+    let journal_acl = Command::new("icacls")
+        .arg(journal_directory())
+        .output()
+        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+        .unwrap_or_default();
+    let secret_written = journal_directory().join("secret").exists();
     let tables = request(
         "tables",
         Duration::from_secs(2),
@@ -346,12 +367,19 @@ fn services_install_stream_recover_and_refuse_other_clients_on_ci_runners() {
         "reconnected": reconnected,
         "killed": killed,
         "recovered": recovered,
+        "journal_acl": journal_acl,
+        "journal_secret_written": secret_written,
     });
     std::fs::write(
         capture.join("services-check.json"),
         serde_json::to_string_pretty(&report).expect("report"),
     )
     .expect("write report");
+    assert!(running["journal"].is_object(), "{report}");
+    assert!(running["journal_error"].is_null(), "{report}");
+    assert_eq!(running["journal"]["write_failures"], 0, "{report}");
+    assert!(secret_written, "{report}");
+    assert!(journal_acl.contains("svkad"), "{report}");
     let route_rows = tables["tables"]["routes"]["rows"].as_u64().unwrap_or(0);
     assert!(route_rows > 0, "{report}");
     assert_eq!(
@@ -371,6 +399,7 @@ fn services_install_stream_recover_and_refuse_other_clients_on_ci_runners() {
         "full visibility collector still lacks the event trace: {elevated}"
     );
     drop(installed);
+    let _ = std::fs::remove_dir_all(journal_directory());
     let gone = status();
     assert!(
         gone.is_err(),

@@ -391,3 +391,65 @@ pub fn add_to_performance_log_users(member_sid: &str) -> Result<(), ServiceError
 pub fn remove_from_performance_log_users(member_sid: &str) -> Result<(), ServiceError> {
     membership(member_sid, false)
 }
+
+pub fn secure_directory(path: &str, sddl: &str) -> Result<(), ServiceError> {
+    use windows::Win32::Foundation::ERROR_SUCCESS;
+    use windows::Win32::Security::Authorization::{
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1, SE_FILE_OBJECT,
+        SetNamedSecurityInfoW,
+    };
+    use windows::Win32::Security::{
+        ACL, DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl,
+        PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
+    };
+    use windows::core::BOOL;
+    std::fs::create_dir_all(path).map_err(|error| ServiceError {
+        stage: "create_journal_directory",
+        code: u32::try_from(error.raw_os_error().unwrap_or(0)).unwrap_or(0),
+    })?;
+    let mut descriptor = PSECURITY_DESCRIPTOR::default();
+    unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            &HSTRING::from(sddl),
+            SDDL_REVISION_1,
+            &raw mut descriptor,
+            None,
+        )
+    }
+    .map_err(|error| failed("convert_journal_sddl", &error))?;
+    let mut present = BOOL::default();
+    let mut defaulted = BOOL::default();
+    let mut dacl: *mut ACL = core::ptr::null_mut();
+    let got = unsafe {
+        GetSecurityDescriptorDacl(
+            descriptor,
+            &raw mut present,
+            &raw mut dacl,
+            &raw mut defaulted,
+        )
+    };
+    let status = if got.is_ok() {
+        unsafe {
+            SetNamedSecurityInfoW(
+                &HSTRING::from(path),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                None,
+                None,
+                Some(dacl.cast_const()),
+                None,
+            )
+        }
+    } else {
+        ERROR_SUCCESS
+    };
+    let _ = unsafe { LocalFree(Some(HLOCAL(descriptor.0))) };
+    got.map_err(|error| failed("journal_dacl", &error))?;
+    if status != ERROR_SUCCESS {
+        return Err(ServiceError {
+            stage: "set_journal_dacl",
+            code: status.0,
+        });
+    }
+    Ok(())
+}

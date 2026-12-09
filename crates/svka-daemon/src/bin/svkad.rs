@@ -10,7 +10,10 @@ mod windows_main {
     use std::time::Duration;
 
     use svka_daemon::daemon::{DaemonConfig, run};
-    use svka_daemon::{Arguments, DAEMON_ACCOUNT, InstallSpec, install, run_as_service, uninstall};
+    use svka_daemon::{
+        Arguments, DAEMON_ACCOUNT, InstallSpec, install, journal_sddl, run_as_service,
+        secure_directory, uninstall,
+    };
     use svka_ipc::{COLLECTOR_SERVICE, DAEMON_SERVICE, PeerCheck};
 
     static SERVICE_JOURNAL: OnceLock<Option<(PathBuf, Option<u32>)>> = OnceLock::new();
@@ -70,6 +73,10 @@ mod windows_main {
                     .map_err(|error| error.to_string())?
                     .to_string_lossy()
                     .into_owned();
+                if let Some(directory) = &arguments.journal {
+                    secure_directory(directory, &journal_sddl(DAEMON_SERVICE))
+                        .map_err(|error| error.to_string())?;
+                }
                 install(&InstallSpec {
                     name: DAEMON_SERVICE,
                     display_name: "svka daemon",

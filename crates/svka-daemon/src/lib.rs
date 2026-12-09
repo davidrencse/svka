@@ -13,7 +13,7 @@ mod ffi_service;
 #[cfg(windows)]
 pub use ffi_service::{
     Body, InstallSpec, ServiceError, add_to_performance_log_users, install,
-    remove_from_performance_log_users, run_as_service, uninstall,
+    remove_from_performance_log_users, run_as_service, secure_directory, uninstall,
 };
 
 pub const BACKOFF_START: std::time::Duration = std::time::Duration::from_millis(250);
@@ -37,6 +37,32 @@ pub struct Arguments {
     pub demand: bool,
     pub journal: Option<String>,
     pub retention_days: Option<u32>,
+}
+
+#[must_use]
+pub fn service_sid(service: &str) -> String {
+    use sha1::{Digest, Sha1};
+    let upper: Vec<u8> = service
+        .to_uppercase()
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let digest = Sha1::digest(&upper);
+    let mut sid = "S-1-5-80".to_owned();
+    for chunk in digest.chunks_exact(4) {
+        let value = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+        sid.push('-');
+        sid.push_str(&value.to_string());
+    }
+    sid
+}
+
+#[must_use]
+pub fn journal_sddl(service: &str) -> String {
+    format!(
+        "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;{})",
+        service_sid(service)
+    )
 }
 
 pub fn parse(arguments: &[String]) -> Result<Arguments, String> {

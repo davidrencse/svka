@@ -120,3 +120,15 @@ fn journal_arguments() {
     assert!(parse(&["console".into(), "--journal".into(), "relative".into()]).is_err());
     assert!(parse(&["console".into(), "--retention-days".into(), "0".into()]).is_err());
 }
+
+#[test]
+fn service_sids_match_windows() {
+    assert_eq!(
+        svka_daemon::service_sid("TrustedInstaller"),
+        "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
+    );
+    assert!(
+        svka_daemon::journal_sddl("svkad")
+            .starts_with("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;S-1-5-80-")
+    );
+}
