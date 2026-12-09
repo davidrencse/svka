@@ -328,3 +328,68 @@ fn reconstruction_is_deterministic_and_incremental_matches_batch() {
     ids.dedup();
     assert_eq!(ids.len(), 50);
 }
+
+#[test]
+fn trace_events_that_arrive_after_the_table_join_the_same_flow() {
+    let mut stream = Stream::new();
+    let row = tcp_row(50_007, "198.51.100.6", "established", 77);
+    stream.tcp(&[], std::slice::from_ref(&row));
+    stream.trace(&connection(
+        ConnectionAction::Connect,
+        77,
+        50_007,
+        "198.51.100.6",
+    ));
+    stream.tcp(std::slice::from_ref(&row), &[]);
+    stream.trace(&connection(
+        ConnectionAction::Disconnect,
+        77,
+        50_007,
+        "198.51.100.6",
+    ));
+    let report = reconstruct(&stream.events, FlowLimits::default());
+    assert!(report.open.is_empty());
+    assert_eq!(report.closed.len(), 1, "{report:?}");
+    let flow = &report.closed[0];
+    assert_eq!(flow.direction, Direction::Outbound);
+    assert_eq!(flow.first_seen.monotonic_ns, 1_000_000);
+    assert_eq!(
+        flow.closed_at.map(|time| time.monotonic_ns),
+        Some(3_000_000)
+    );
+    let counters = &report.counters;
+    assert_eq!(
+        (
+            counters.reused_tuples,
+            counters.directions_from_late_trace,
+            counters.late_disconnects,
+            counters.disconnects_without_open
+        ),
+        (0, 1, 1, 0)
+    );
+}
+
+#[test]
+fn a_connect_from_another_process_on_a_table_flow_is_a_new_flow() {
+    let mut stream = Stream::new();
+    let row = tcp_row(50_008, "198.51.100.6", "established", 77);
+    stream.tcp(&[], std::slice::from_ref(&row));
+    stream.trace(&connection(
+        ConnectionAction::Connect,
+        78,
+        50_008,
+        "198.51.100.6",
+    ));
+    stream.trace(&connection(
+        ConnectionAction::Disconnect,
+        77,
+        50_008,
+        "198.51.100.6",
+    ));
+    let report = reconstruct(&stream.events, FlowLimits::default());
+    assert_eq!(report.counters.reused_tuples, 1);
+    assert_eq!(report.counters.late_disconnects, 0);
+    assert!(report.open.is_empty());
+    let directions: Vec<Direction> = report.closed.iter().map(|flow| flow.direction).collect();
+    assert_eq!(directions, vec![Direction::Unknown, Direction::Outbound]);
+}

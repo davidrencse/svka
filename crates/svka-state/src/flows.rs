@@ -38,6 +38,8 @@ pub struct FlowCounters {
     pub opened: u64,
     pub closed: u64,
     pub reused_tuples: u64,
+    pub directions_from_late_trace: u64,
+    pub late_disconnects: u64,
     pub disconnects_without_open: u64,
     pub evicted_open: u64,
     pub evicted_closed: u64,
@@ -74,6 +76,8 @@ pub struct FlowTracker {
     open: BTreeMap<FlowKey, OpenFlow>,
     recency: BTreeSet<(u64, FlowKey)>,
     closed: VecDeque<NetworkFlow>,
+    recently_closed: BTreeMap<FlowKey, (u32, u64)>,
+    recently_closed_order: VecDeque<(FlowKey, u64)>,
     processes: BTreeMap<u32, ProcessIdentity>,
     process_order: VecDeque<u32>,
     names: BTreeMap<(u32, IpAddr), String>,
@@ -128,6 +132,8 @@ impl FlowTracker {
             open: BTreeMap::new(),
             recency: BTreeSet::new(),
             closed: VecDeque::new(),
+            recently_closed: BTreeMap::new(),
+            recently_closed_order: VecDeque::new(),
             processes: BTreeMap::new(),
             process_order: VecDeque::new(),
             names: BTreeMap::new(),
@@ -184,6 +190,9 @@ impl FlowTracker {
                 } else {
                     Direction::Inbound
                 };
+                if self.upgrade(&key, connection.pid, direction) {
+                    return;
+                }
                 if self.open.contains_key(&key) {
                     self.counters.reused_tuples = self.counters.reused_tuples.saturating_add(1);
                     self.close(&key, time);
@@ -193,6 +202,14 @@ impl FlowTracker {
             ConnectionAction::Disconnect => {
                 if self.open.contains_key(&key) {
                     self.close(&key, time);
+                } else if self
+                    .recently_closed
+                    .get(&key)
+                    .is_some_and(|(pid, _)| *pid == connection.pid)
+                {
+                    self.recently_closed.remove(&key);
+                    self.counters.late_disconnects =
+                        self.counters.late_disconnects.saturating_add(1);
                 } else {
                     self.counters.disconnects_without_open =
                         self.counters.disconnects_without_open.saturating_add(1);
@@ -201,6 +218,19 @@ impl FlowTracker {
                 }
             }
         }
+    }
+
+    fn upgrade(&mut self, key: &FlowKey, pid: u32, direction: Direction) -> bool {
+        let Some(open) = self.open.get_mut(key) else {
+            return false;
+        };
+        if open.flow.direction != Direction::Unknown || open.pid != pid {
+            return false;
+        }
+        open.flow.direction = direction;
+        self.counters.directions_from_late_trace =
+            self.counters.directions_from_late_trace.saturating_add(1);
+        true
     }
 
     fn socket_row(&mut self, time: &Timestamp, change: &RowChange) {
@@ -339,6 +369,7 @@ impl FlowTracker {
             }
         }
         self.touch = self.touch.saturating_add(1);
+        self.recently_closed.remove(&key);
         let flow = NetworkFlow {
             flow_id: flow_id(&key, time),
             key,
@@ -385,6 +416,21 @@ impl FlowTracker {
             open.flow.last_seen = *time;
             open.flow.closed_at = Some(*time);
             self.counters.closed = self.counters.closed.saturating_add(1);
+            let generation = self.touch;
+            self.recently_closed.insert(*key, (open.pid, generation));
+            self.recently_closed_order.push_back((*key, generation));
+            while self.recently_closed_order.len() > self.limits.max_closed {
+                let Some((oldest, stamp)) = self.recently_closed_order.pop_front() else {
+                    break;
+                };
+                if self
+                    .recently_closed
+                    .get(&oldest)
+                    .is_some_and(|(_, current)| *current == stamp)
+                {
+                    self.recently_closed.remove(&oldest);
+                }
+            }
             self.retain_closed(open.flow);
         }
     }
