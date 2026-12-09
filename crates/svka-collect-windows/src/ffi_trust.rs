@@ -12,7 +12,8 @@ use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_BINARY, Re
 use windows::core::{HSTRING, w};
 
 use crate::trust::{
-    ANCHOR_STORES, MAX_ANCHORS, TrustAnchor, TrustInventory, filetime_to_unix, hex,
+    ANCHOR_STORES, DISALLOWED_STORE, MAX_ANCHORS, TrustAnchor, TrustInventory, filetime_to_unix,
+    hex,
 };
 
 const GROUP_POLICY: u32 = 0x0008_0000;
@@ -189,7 +190,7 @@ fn microsoft_roots() -> Result<Vec<String>, String> {
 pub fn inventory() -> TrustInventory {
     let mut result = TrustInventory::default();
     for (location, flag) in LOCATIONS {
-        for store in ANCHOR_STORES {
+        for store in ANCHOR_STORES.into_iter().chain([DISALLOWED_STORE]) {
             let handle = match open(flag, store) {
                 Ok(handle) => handle,
                 Err(error) => {
@@ -232,6 +233,14 @@ pub fn inventory() -> TrustInventory {
             let _ = unsafe { CertCloseStore(Some(handle), 0) };
         }
     }
+    let (disallowed, anchors): (Vec<TrustAnchor>, Vec<TrustAnchor>) = result
+        .anchors
+        .drain(..)
+        .partition(|anchor| anchor.store == DISALLOWED_STORE);
+    result.anchors = anchors;
+    result.disallowed = disallowed.into_iter().map(|anchor| anchor.sha1).collect();
+    result.disallowed.sort();
+    result.disallowed.dedup();
     result.anchors.sort();
     match microsoft_roots() {
         Ok(roots) => result.microsoft_roots = roots,

@@ -31,8 +31,11 @@ pub fn render(assessment: &RootAssessment) -> String {
     let mut out = String::new();
     let _ = writeln!(
         out,
-        "{} trust anchors in {} stores entries, {} on the Microsoft root list",
-        assessment.distinct_anchors, assessment.anchors, assessment.microsoft_listed
+        "{} trust anchors in {} store entries, {} on the Microsoft root list, {} also in the Disallowed store",
+        assessment.distinct_anchors,
+        assessment.anchors,
+        assessment.microsoft_listed,
+        assessment.distrusted
     );
     for limitation in &assessment.limitations {
         let _ = writeln!(out, "limitation: {limitation}");

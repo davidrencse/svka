@@ -32,6 +32,7 @@ fn inventory(anchors: Vec<TrustAnchor>) -> TrustInventory {
         anchors,
         microsoft_roots: vec!["aa".to_owned(), "bb".to_owned()],
         microsoft_list_error: None,
+        disallowed: Vec::new(),
         errors: Vec::new(),
     }
 }
@@ -143,4 +144,13 @@ fn legacy_windows_system_roots_count_as_listed() {
     let report = assess(&current, Some(&current), None, NOW);
     assert!(report.findings.is_empty());
     assert_eq!(report.microsoft_listed, 1);
+}
+
+#[test]
+fn roots_in_the_disallowed_store_are_distrusted_not_reported() {
+    let mut current = inventory(vec![anchor("ee", "local_machine", "Root", NOW, false)]);
+    current.disallowed = vec!["ee".to_owned()];
+    let report = assess(&current, None, None, NOW);
+    assert!(report.findings.is_empty());
+    assert_eq!(report.distrusted, 1);
 }

@@ -36,6 +36,8 @@ pub struct RootAssessment {
     pub anchors: usize,
     pub distinct_anchors: usize,
     pub microsoft_listed: usize,
+    #[serde(default)]
+    pub distrusted: usize,
     pub findings: Vec<RootFinding>,
     pub limitations: Vec<String>,
 }
@@ -92,9 +94,15 @@ pub fn assess(
     }
     let list_available =
         inventory.microsoft_list_error.is_none() && !inventory.microsoft_roots.is_empty();
+    let disallowed: BTreeSet<&str> = inventory.disallowed.iter().map(String::as_str).collect();
     let mut findings = Vec::new();
     let mut listed = 0usize;
+    let mut distrusted = 0usize;
     for (sha1, anchors) in &grouped {
+        if disallowed.contains(sha1) {
+            distrusted += 1;
+            continue;
+        }
         let first = anchors[0];
         let in_microsoft = microsoft.contains(sha1);
         if in_microsoft {
@@ -151,6 +159,7 @@ pub fn assess(
         anchors: inventory.anchors.len(),
         distinct_anchors: grouped.len(),
         microsoft_listed: listed,
+        distrusted,
         findings,
         limitations,
     }

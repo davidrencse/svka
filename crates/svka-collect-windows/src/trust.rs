@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 pub const ANCHOR_STORES: [&str; 2] = ["Root", "AuthRoot"];
+pub const DISALLOWED_STORE: &str = "Disallowed";
 pub const MAX_ANCHORS: usize = 4_096;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -23,6 +24,8 @@ pub struct TrustAnchor {
 pub struct TrustInventory {
     pub anchors: Vec<TrustAnchor>,
     pub microsoft_roots: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub disallowed: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub microsoft_list_error: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

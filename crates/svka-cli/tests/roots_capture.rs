@@ -51,7 +51,7 @@ impl Drop for Installed {
                 "-NonInteractive",
                 "-Command",
                 &format!(
-                    "Remove-Item -Path Cert:\\LocalMachine\\Root\\{0} -ErrorAction SilentlyContinue; Remove-Item -Path Cert:\\LocalMachine\\My\\{0} -ErrorAction SilentlyContinue",
+                    "Remove-Item -Path Cert:\\LocalMachine\\Root\\{0} -ErrorAction SilentlyContinue; Remove-Item -Path Cert:\\LocalMachine\\My\\{0} -ErrorAction SilentlyContinue; Remove-Item -Path Cert:\\LocalMachine\\Disallowed\\{0} -ErrorAction SilentlyContinue",
                     self.0
                 ),
             ])
@@ -76,6 +76,10 @@ fn s_tls_root_01_a_root_added_on_the_runner_is_flagged() {
     .to_ascii_lowercase();
     let installed = Installed(thumbprint.clone());
     let after = roots(Some(&baseline));
+    powershell(&format!(
+        "$ErrorActionPreference = 'Stop'; $c = Get-Item Cert:\\LocalMachine\\Root\\{thumbprint}; $s = New-Object System.Security.Cryptography.X509Certificates.X509Store('Disallowed', 'LocalMachine'); $s.Open('ReadWrite'); $s.Add($c); $s.Close()"
+    ));
+    let distrusted = roots(Some(&baseline));
     drop(installed);
     let cleaned = roots(Some(&baseline));
     std::fs::write(
@@ -85,6 +89,7 @@ fn s_tls_root_01_a_root_added_on_the_runner_is_flagged() {
             "before": before["assessment"],
             "after": after["assessment"],
             "after_removal": cleaned["assessment"],
+            "distrusted": distrusted["assessment"],
             "microsoft_roots": after["inventory"]["microsoft_roots"].as_array().map_or(0, Vec::len),
             "microsoft_list_error": after["inventory"]["microsoft_list_error"],
         }))
@@ -115,6 +120,15 @@ fn s_tls_root_01_a_root_added_on_the_runner_is_flagged() {
         assert!(indicators.contains(&"R1"), "{finding}");
         assert_eq!(finding["confidence"], "high", "{finding}");
     }
+    assert!(
+        distrusted["assessment"]["findings"]
+            .as_array()
+            .is_none_or(|findings| findings
+                .iter()
+                .all(|finding| finding["sha1"] != thumbprint.as_str())),
+        "a root in the Disallowed store is still reported"
+    );
+    assert!(distrusted["assessment"]["distrusted"].as_u64().unwrap_or(0) >= 1);
     assert!(
         cleaned["assessment"]["findings"]
             .as_array()

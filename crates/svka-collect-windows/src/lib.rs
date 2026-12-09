@@ -29,7 +29,9 @@ mod ffi_etw;
 #[allow(unsafe_code)]
 mod ffi_trust;
 
-pub use trust::{ANCHOR_STORES, MAX_ANCHORS, TrustAnchor, TrustInventory, filetime_to_unix};
+pub use trust::{
+    ANCHOR_STORES, DISALLOWED_STORE, MAX_ANCHORS, TrustAnchor, TrustInventory, filetime_to_unix,
+};
 
 #[cfg(windows)]
 #[must_use]
