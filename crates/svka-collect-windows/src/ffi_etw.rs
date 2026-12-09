@@ -8,8 +8,8 @@ use windows::Win32::System::Diagnostics::Etw::{
     CONTROLTRACE_HANDLE, CloseTrace, ControlTraceW, EVENT_CONTROL_CODE_ENABLE_PROVIDER,
     EVENT_RECORD, EVENT_TRACE_CONTROL_STOP, EVENT_TRACE_LOGFILEW, EVENT_TRACE_PROPERTIES,
     EVENT_TRACE_REAL_TIME_MODE, EnableTraceEx2, OpenTraceW, PROCESS_TRACE_MODE_EVENT_RECORD,
-    PROCESS_TRACE_MODE_REAL_TIME, PROCESSTRACE_HANDLE, ProcessTrace, StartTraceW,
-    WNODE_FLAG_TRACED_GUID,
+    PROCESS_TRACE_MODE_REAL_TIME, PROCESSTRACE_HANDLE, PROPERTY_DATA_DESCRIPTOR, ProcessTrace,
+    StartTraceW, TdhGetProperty, TdhGetPropertySize, WNODE_FLAG_TRACED_GUID,
 };
 use windows::core::{GUID, HSTRING, PCWSTR, PWSTR};
 
@@ -23,6 +23,24 @@ const SESSION_NAME: &str = "svka-monitor-kernel-network";
 const TRACE_LEVEL_INFORMATION: u8 = 4;
 const CLIENT_CONTEXT_SYSTEM_TIME: u32 = 2;
 const INVALID_PROCESSTRACE_HANDLE: u64 = u64::MAX;
+const MAX_PROPERTY_BYTES: u32 = 65_536;
+
+fn property(record: &EVENT_RECORD, name: &str) -> Option<Vec<u8>> {
+    let wide: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+    let descriptor = [PROPERTY_DATA_DESCRIPTOR {
+        PropertyName: wide.as_ptr() as u64,
+        ArrayIndex: u32::MAX,
+        Reserved: 0,
+    }];
+    let mut size = 0u32;
+    let status = unsafe { TdhGetPropertySize(record, None, &descriptor, &raw mut size) };
+    if status != 0 || size == 0 || size > MAX_PROPERTY_BYTES {
+        return None;
+    }
+    let mut buffer = vec![0u8; usize::try_from(size).ok()?];
+    let status = unsafe { TdhGetProperty(record, None, &descriptor, &mut buffer) };
+    (status == 0).then_some(buffer)
+}
 
 type Context = Sender<TraceEvent>;
 
@@ -77,7 +95,7 @@ unsafe extern "system" fn on_event(record: *mut EVENT_RECORD) {
     let event = if header.ProviderId == GUID::from_u128(KERNEL_NETWORK_PROVIDER) {
         decode_kernel_network(id, data, header.TimeStamp).map(TraceEvent::Connection)
     } else if header.ProviderId == GUID::from_u128(KERNEL_PROCESS_PROVIDER) {
-        decode_kernel_process(id, data, header.TimeStamp)
+        decode_kernel_process(id, &|name| property(record, name), header.TimeStamp)
     } else if header.ProviderId == GUID::from_u128(DNS_CLIENT_PROVIDER) {
         decode_dns_query(id, header.ProcessId, data, header.TimeStamp).map(TraceEvent::DnsQuery)
     } else {

@@ -79,37 +79,41 @@ pub enum TraceEvent {
     ProcessStop(ProcessStopEvent),
 }
 
+fn number<const N: usize>(value: Option<Vec<u8>>) -> Option<[u8; N]> {
+    let value = value?;
+    bytes::<N>(&value, 0)
+}
+
 #[must_use]
 pub fn decode_kernel_process(
     event_id: u16,
-    data: &[u8],
+    property: &dyn Fn(&str) -> Option<Vec<u8>>,
     observed_100ns: i64,
 ) -> Option<TraceEvent> {
-    let pid = u32::from_le_bytes(bytes::<4>(data, 0)?);
-    let creation_100ns = u64::from_le_bytes(bytes::<8>(data, 4)?);
-    match event_id {
-        PROCESS_START => {
-            let parent_pid = u32::from_le_bytes(bytes::<4>(data, 12)?);
-            let session_id = u32::from_le_bytes(bytes::<4>(data, 16)?);
-            let (image_name, _) = text(data, 24)?;
-            Some(TraceEvent::ProcessStart(ProcessStartEvent {
-                pid,
-                creation_100ns,
-                parent_pid,
-                session_id,
-                image_name,
-                observed_100ns,
-            }))
-        }
-        PROCESS_STOP => Some(TraceEvent::ProcessStop(ProcessStopEvent {
+    if event_id != PROCESS_START && event_id != PROCESS_STOP {
+        return None;
+    }
+    let pid = u32::from_le_bytes(number::<4>(property("ProcessID"))?);
+    let creation_100ns = u64::from_le_bytes(number::<8>(property("CreateTime"))?);
+    if event_id == PROCESS_START {
+        let image = property("ImageName")?;
+        let (image_name, _) = text(&image, 0)?;
+        return Some(TraceEvent::ProcessStart(ProcessStartEvent {
             pid,
             creation_100ns,
-            exit_100ns: u64::from_le_bytes(bytes::<8>(data, 12)?),
-            exit_code: u32::from_le_bytes(bytes::<4>(data, 20)?),
+            parent_pid: u32::from_le_bytes(number::<4>(property("ParentProcessID"))?),
+            session_id: u32::from_le_bytes(number::<4>(property("SessionID"))?),
+            image_name,
             observed_100ns,
-        })),
-        _ => None,
+        }));
     }
+    Some(TraceEvent::ProcessStop(ProcessStopEvent {
+        pid,
+        creation_100ns,
+        exit_100ns: u64::from_le_bytes(number::<8>(property("ExitTime"))?),
+        exit_code: u32::from_le_bytes(number::<4>(property("ExitCode"))?),
+        observed_100ns,
+    }))
 }
 
 fn text(data: &[u8], offset: usize) -> Option<(String, usize)> {
@@ -299,35 +303,51 @@ mod tests {
     }
 
     #[test]
-    fn decodes_process_start_and_stop() {
-        let mut start = Vec::new();
-        start.extend_from_slice(&120u32.to_le_bytes());
-        start.extend_from_slice(&900u64.to_le_bytes());
-        start.extend_from_slice(&4u32.to_le_bytes());
-        start.extend_from_slice(&1u32.to_le_bytes());
-        start.extend_from_slice(&0u32.to_le_bytes());
-        start.extend_from_slice(&wide(r"\Device\HarddiskVolume3\Windows\System32\cmd.exe"));
-        start.extend_from_slice(&[0; 8]);
-        let Some(TraceEvent::ProcessStart(event)) = decode_kernel_process(1, &start, 3) else {
+    fn decodes_process_start_and_stop_by_property_name() {
+        use std::collections::BTreeMap;
+        let mut start: BTreeMap<&str, Vec<u8>> = BTreeMap::new();
+        start.insert("ProcessID", 120u32.to_le_bytes().to_vec());
+        start.insert("CreateTime", 900u64.to_le_bytes().to_vec());
+        start.insert("ParentProcessID", 4u32.to_le_bytes().to_vec());
+        start.insert("SessionID", 1u32.to_le_bytes().to_vec());
+        start.insert(
+            "ImageName",
+            wide(r"\Device\HarddiskVolume3\Windows\System32\cmd.exe"),
+        );
+        let lookup = |name: &str| start.get(name).cloned();
+        let Some(TraceEvent::ProcessStart(event)) = decode_kernel_process(1, &lookup, 3) else {
             panic!("start decodes");
         };
         assert_eq!((event.pid, event.parent_pid, event.session_id), (120, 4, 1));
         assert_eq!(event.creation_100ns, 900);
         assert!(event.image_name.ends_with("cmd.exe"));
-        for length in 0..26 {
-            assert!(decode_kernel_process(1, &start[..length], 3).is_none());
+        for missing in [
+            "ProcessID",
+            "CreateTime",
+            "ParentProcessID",
+            "SessionID",
+            "ImageName",
+        ] {
+            let mut partial = start.clone();
+            partial.remove(missing);
+            let lookup = |name: &str| partial.get(name).cloned();
+            assert!(decode_kernel_process(1, &lookup, 3).is_none(), "{missing}");
         }
-        let mut stop = Vec::new();
-        stop.extend_from_slice(&120u32.to_le_bytes());
-        stop.extend_from_slice(&900u64.to_le_bytes());
-        stop.extend_from_slice(&950u64.to_le_bytes());
-        stop.extend_from_slice(&3u32.to_le_bytes());
-        let Some(TraceEvent::ProcessStop(event)) = decode_kernel_process(2, &stop, 4) else {
+        let mut short = start.clone();
+        short.insert("CreateTime", vec![1, 2, 3]);
+        let lookup = |name: &str| short.get(name).cloned();
+        assert!(decode_kernel_process(1, &lookup, 3).is_none());
+        let mut stop: BTreeMap<&str, Vec<u8>> = BTreeMap::new();
+        stop.insert("ProcessID", 120u32.to_le_bytes().to_vec());
+        stop.insert("CreateTime", 900u64.to_le_bytes().to_vec());
+        stop.insert("ExitTime", 950u64.to_le_bytes().to_vec());
+        stop.insert("ExitCode", 3u32.to_le_bytes().to_vec());
+        let lookup = |name: &str| stop.get(name).cloned();
+        let Some(TraceEvent::ProcessStop(event)) = decode_kernel_process(2, &lookup, 4) else {
             panic!("stop decodes");
         };
         assert_eq!((event.exit_100ns, event.exit_code), (950, 3));
-        assert!(decode_kernel_process(2, &stop[..23], 4).is_none());
-        assert!(decode_kernel_process(5, &stop, 4).is_none());
+        assert!(decode_kernel_process(5, &lookup, 4).is_none());
     }
 
     #[test]
