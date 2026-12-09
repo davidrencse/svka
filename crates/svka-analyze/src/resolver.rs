@@ -8,6 +8,19 @@ use crate::arp::Confidence;
 pub const DETECTION_ID: &str = "D-DNS-01";
 pub const MAX_RESOLVERS: usize = 1_024;
 pub const MAX_PIDS: usize = 32;
+pub const MAX_LEARNED_DOH: usize = 1_024;
+pub const KNOWN_DOH_NAMES: [&str; 10] = [
+    "dns.google",
+    "cloudflare-dns.com",
+    "mozilla.cloudflare-dns.com",
+    "chrome.cloudflare-dns.com",
+    "one.one.one.one",
+    "dns.quad9.net",
+    "doh.opendns.com",
+    "dns.adguard-dns.com",
+    "doh.cleanbrowsing.org",
+    "dns.nextdns.io",
+];
 
 pub const KNOWN_DOH: [IpAddr; 14] = [
     IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)),
@@ -94,6 +107,7 @@ pub struct ResolverWatch {
     policy: Option<Vec<ApprovedResolver>>,
     configured: BTreeMap<u32, BTreeSet<IpAddr>>,
     findings: BTreeMap<(IpAddr, DnsTransport), ResolverFinding>,
+    learned_doh: BTreeSet<IpAddr>,
     pub unevaluated: u64,
     pub untracked: u64,
 }
@@ -130,6 +144,27 @@ impl ResolverWatch {
                 entry.insert(*server);
             }
         }
+    }
+
+    pub fn note_resolution(&mut self, name: &str, addresses: &[IpAddr]) {
+        let name = name.trim_end_matches('.').to_ascii_lowercase();
+        if !KNOWN_DOH_NAMES.contains(&name.as_str()) {
+            return;
+        }
+        for address in addresses {
+            if self.learned_doh.len() >= MAX_LEARNED_DOH {
+                break;
+            }
+            self.learned_doh.insert(*address);
+        }
+    }
+
+    #[must_use]
+    pub fn classify(&self, protocol: Protocol, remote: IpAddr, port: u16) -> Option<DnsTransport> {
+        transport(protocol, remote, port).or_else(|| {
+            (protocol == Protocol::Tcp && port == 443 && self.learned_doh.contains(&remote))
+                .then_some(DnsTransport::Doh)
+        })
     }
 
     pub fn forget_interface(&mut self, interface: u32) {
@@ -174,7 +209,8 @@ impl ResolverWatch {
         if local(contact.remote) {
             return false;
         }
-        let Some(kind) = transport(contact.protocol, contact.remote, contact.remote_port) else {
+        let Some(kind) = self.classify(contact.protocol, contact.remote, contact.remote_port)
+        else {
             return false;
         };
         if self.policy.is_none() && self.configured.is_empty() {

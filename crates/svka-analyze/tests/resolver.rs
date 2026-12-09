@@ -53,3 +53,26 @@ fn loopback_stubs_and_configured_servers_are_quiet() {
     assert_eq!(watch.unevaluated, 1);
     assert_eq!(watch.findings()[0].transport, DnsTransport::Doq);
 }
+
+#[test]
+fn https_to_an_address_learned_for_a_known_doh_name_is_doh() {
+    let mut watch = ResolverWatch::new();
+    watch.configured(3, &[ip("192.168.1.1")]);
+    let endpoint = ip("203.0.113.44");
+    assert_eq!(watch.classify(Protocol::Tcp, endpoint, 443), None);
+    watch.note_resolution("www.example.com", &[ip("203.0.113.45")]);
+    watch.note_resolution("Dns.Google.", &[endpoint]);
+    assert_eq!(
+        watch.classify(Protocol::Tcp, endpoint, 443),
+        Some(DnsTransport::Doh)
+    );
+    assert_eq!(watch.classify(Protocol::Tcp, ip("203.0.113.45"), 443), None);
+    assert!(watch.observe(&ResolverContact {
+        pid: Some(77),
+        remote: endpoint,
+        remote_port: 443,
+        protocol: Protocol::Tcp,
+        at_ms: 1
+    }));
+    assert_eq!(watch.findings()[0].transport, DnsTransport::Doh);
+}

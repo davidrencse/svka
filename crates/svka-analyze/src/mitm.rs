@@ -1,7 +1,7 @@
 use std::net::IpAddr;
 
 use serde::{Deserialize, Serialize};
-use svka_parse::{Application, DnsMessage, Frame, Icmpv4, Icmpv6, Network, Transport};
+use svka_parse::{Application, DnsMessage, Frame, Icmpv4, Icmpv6, Network, RecordData, Transport};
 
 use crate::arp::{ArpConfig, ArpFinding, ArpWatch, BindingSource};
 use crate::dhcp::{DhcpFinding, DhcpWatch};
@@ -164,6 +164,25 @@ impl MitmEngine {
         }
     }
 
+    fn note_answers(&mut self, message: &DnsMessage) {
+        if !message.response {
+            return;
+        }
+        let Some(question) = message.questions.first() else {
+            return;
+        };
+        let addresses: Vec<IpAddr> = message
+            .answers
+            .iter()
+            .filter_map(|record| match record.data {
+                RecordData::A { address } => Some(IpAddr::V4(address)),
+                RecordData::Aaaa { address } => Some(IpAddr::V6(address)),
+                _ => None,
+            })
+            .collect();
+        self.resolvers.note_resolution(&question.name, &addresses);
+    }
+
     pub fn observe_frame(&mut self, interface: u32, profile: &str, frame: &Frame, at_ms: u64) {
         self.counters.frames += 1;
         if let Some(contact) = resolver_contact(frame, at_ms) {
@@ -171,6 +190,7 @@ impl MitmEngine {
         }
         if let Some((source, destination, source_port, destination_port, message)) = dns(frame) {
             self.counters.dns += 1;
+            self.note_answers(message);
             self.dns.observe_message(
                 source,
                 destination,

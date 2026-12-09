@@ -253,6 +253,7 @@ impl TableMitm {
             })
             .unwrap_or_default();
         let addresses = crate::dns::parse_results(&results);
+        self.engine.resolvers.note_resolution(name, &addresses);
         self.engine.dns.observe_answer(name, &addresses, at_ms);
     }
 
