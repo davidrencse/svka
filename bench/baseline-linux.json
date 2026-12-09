@@ -1,7 +1,0 @@
-{
-  "benchmark": "B-PIPE-01",
-  "source": "GitHub Actions run 48229698567 ubuntu-latest",
-  "events_per_second_median": 620585,
-  "batch_commit_p99_micros": 2196,
-  "tolerance": 0.25
-}

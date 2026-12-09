@@ -29,19 +29,19 @@ pub fn judge(measured: &Value, baseline: Option<&Value>) -> Vec<String> {
         Some(_) => {}
         None => problems.push("benchmark reported no batch commit p99".to_owned()),
     }
-    let median = measured["events_per_second_median"].as_f64();
-    if let (Some(baseline), Some(median)) = (baseline, median) {
-        let expected = baseline["events_per_second_median"].as_f64().unwrap_or(0.0);
+    let relative = measured["relative_throughput"].as_f64();
+    if let (Some(baseline), Some(relative)) = (baseline, relative) {
+        let expected = baseline["relative_throughput"].as_f64().unwrap_or(0.0);
         let tolerance = baseline["tolerance"].as_f64().unwrap_or(DEFAULT_TOLERANCE);
-        if median < expected * (1.0 - tolerance) {
+        if relative < expected * (1.0 - tolerance) {
             problems.push(format!(
-                "throughput {median:.0} events/s is more than {:.0} percent below the baseline {expected:.0}",
+                "relative throughput {relative:.3} is more than {:.0} percent below the baseline {expected:.3}",
                 tolerance * 100.0
             ));
         }
     }
-    if median.is_none() {
-        problems.push("benchmark reported no throughput".to_owned());
+    if relative.is_none() {
+        problems.push("benchmark reported no relative throughput".to_owned());
     }
     problems
 }
@@ -93,12 +93,13 @@ mod tests {
 
     #[test]
     fn budget_and_baseline_are_enforced() {
-        let good = json!({"events_per_second_median": 100_000.0, "batch_commit_p99_micros": 900});
+        let good = json!({"relative_throughput": 1.0, "batch_commit_p99_micros": 900});
         assert!(judge(&good, None).is_empty());
-        let baseline = json!({"events_per_second_median": 120_000.0, "tolerance": 0.10});
+        let baseline = json!({"relative_throughput": 1.2, "tolerance": 0.10});
         assert_eq!(judge(&good, Some(&baseline)).len(), 1);
-        let slow =
-            json!({"events_per_second_median": 100_000.0, "batch_commit_p99_micros": 150_000});
+        let near = json!({"relative_throughput": 1.15, "batch_commit_p99_micros": 900});
+        assert!(judge(&near, Some(&baseline)).is_empty());
+        let slow = json!({"relative_throughput": 1.0, "batch_commit_p99_micros": 150_000});
         assert_eq!(judge(&slow, None).len(), 1);
         assert_eq!(judge(&json!({}), None).len(), 2);
     }
