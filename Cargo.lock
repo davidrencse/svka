@@ -672,6 +672,8 @@ dependencies = [
  "svka-analyze",
  "svka-assert",
  "svka-collect-windows",
+ "svka-daemon",
+ "svka-ipc",
  "svka-model",
  "svka-normalize",
  "svka-state",
@@ -685,6 +687,30 @@ dependencies = [
  "serde",
  "serde_json",
  "svka-analyze",
+ "windows",
+]
+
+[[package]]
+name = "svka-daemon"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "svka-collect-windows",
+ "svka-ipc",
+ "svka-model",
+ "svka-normalize",
+ "svka-state",
+ "windows",
+]
+
+[[package]]
+name = "svka-ipc"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "svka-model",
  "windows",
 ]
 

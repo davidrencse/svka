@@ -1,0 +1,84 @@
+pub mod sink;
+pub mod state;
+
+#[cfg(windows)]
+pub mod collector;
+#[cfg(windows)]
+pub mod daemon;
+#[cfg(windows)]
+mod ffi_service;
+
+#[cfg(windows)]
+pub use ffi_service::{
+    Body, InstallSpec, ServiceError, add_to_performance_log_users, install,
+    remove_from_performance_log_users, run_as_service, uninstall,
+};
+
+pub const BACKOFF_START: std::time::Duration = std::time::Duration::from_millis(250);
+pub const BACKOFF_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+#[must_use]
+pub fn next_backoff(current: std::time::Duration) -> std::time::Duration {
+    current.saturating_mul(2).min(BACKOFF_LIMIT)
+}
+
+pub const COLLECTOR_ACCOUNT: &str = r"NT SERVICE\svka-collectord";
+pub const DAEMON_ACCOUNT: &str = r"NT SERVICE\svkad";
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Arguments {
+    pub command: String,
+    pub seconds: Option<u64>,
+    pub sids: Vec<String>,
+    pub any_peer: bool,
+    pub full_visibility: bool,
+    pub demand: bool,
+}
+
+pub fn parse(arguments: &[String]) -> Result<Arguments, String> {
+    let mut parsed = Arguments::default();
+    let mut index = 0;
+    while index < arguments.len() {
+        let value = |offset: usize| {
+            arguments
+                .get(index + offset)
+                .cloned()
+                .ok_or_else(|| format!("{} needs a value", arguments[index]))
+        };
+        match arguments[index].as_str() {
+            "--seconds" => {
+                parsed.seconds = Some(
+                    value(1)?
+                        .parse()
+                        .map_err(|_| "--seconds needs a whole number".to_owned())?,
+                );
+                index += 2;
+            }
+            "--peer-sid" => {
+                parsed.sids.push(value(1)?);
+                index += 2;
+            }
+            "--any-peer" => {
+                parsed.any_peer = true;
+                index += 1;
+            }
+            "--full-visibility" => {
+                parsed.full_visibility = true;
+                index += 1;
+            }
+            "--demand" => {
+                parsed.demand = true;
+                index += 1;
+            }
+            command if parsed.command.is_empty() && !command.starts_with('-') => {
+                command.clone_into(&mut parsed.command);
+                index += 1;
+            }
+            other => return Err(format!("unknown argument {other}")),
+        }
+    }
+    if parsed.command.is_empty() {
+        return Err("a command is needed".to_owned());
+    }
+    Ok(parsed)
+}

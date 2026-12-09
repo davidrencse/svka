@@ -214,8 +214,19 @@ dependencies = [
  "libfuzzer-sys",
  "serde_json",
  "svka-collect-windows",
+ "svka-ipc",
  "svka-model",
  "svka-normalize",
+]
+
+[[package]]
+name = "svka-ipc"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "svka-model",
+ "windows",
 ]
 
 [[package]]

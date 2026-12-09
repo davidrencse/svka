@@ -6,6 +6,7 @@ mod monitor;
 mod paths;
 mod render;
 mod report;
+mod service;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -32,6 +33,7 @@ commands:
   hosts             entries in the hosts file
   processes         programs seen with network sockets
   snapshot          everything above as one JSON document, suitable for --from and replay
+  daemon [status|tables|flows]  ask the svkad service for its health, live tables, or flows
   monitor           stream changes to interfaces, routes, neighbors, and sockets as JSON Lines
   events FILE       check a recorded monitor stream and summarize what changed
   flows FILE        connections rebuilt from a recorded monitor stream, with owning process and name
@@ -44,7 +46,8 @@ options:
   --poll MS         how often monitor reads the socket tables, default 1000
   --baseline FILE   baseline location, default %LOCALAPPDATA%\\svka\\baseline.json";
 
-const COMMANDS: [&str; 22] = [
+const COMMANDS: [&str; 23] = [
+    "daemon",
     "monitor",
     "events",
     "flows",
@@ -223,6 +226,9 @@ fn main() -> ExitCode {
             return ExitCode::from(64);
         };
         return monitor::events_command(Path::new(path), arguments.json);
+    }
+    if arguments.command == "daemon" {
+        return service::command(&arguments.positional, arguments.json);
     }
     if arguments.command == "flows" {
         let Some(path) = arguments.positional.first() else {
