@@ -238,14 +238,31 @@ fn monitor_reports_route_socket_firewall_and_connection_changes_on_ci_runners() 
             })
         })
     };
+    let count = |local: u16, remote: u16| {
+        ["open", "closed"]
+            .iter()
+            .filter_map(|state| flows[*state].as_array())
+            .flatten()
+            .filter(|flow| {
+                flow["key"]["local_port"] == local && flow["key"]["remote_port"] == remote
+            })
+            .count()
+    };
+    let splits = (
+        count(exercise.client_port, exercise.port),
+        count(exercise.port, exercise.client_port),
+    );
     let outbound = find(exercise.client_port, exercise.port, "outbound");
     let inbound = find(exercise.port, exercise.client_port, "inbound");
     let flow_report = format!(
-        "outbound flow {outbound:?}, inbound flow {inbound:?}, counters {}",
+        "outbound flow {outbound:?}, inbound flow {inbound:?}, flows per tuple {splits:?}, counters {}",
         flows["counters"]
     );
     println!("{flow_report}");
     std::fs::write(directory.join("flows-check.txt"), &flow_report).expect("write flow report");
     assert!(passed, "{report}");
-    assert!(outbound.is_some() && inbound.is_some(), "{flow_report}");
+    assert!(
+        outbound.is_some() && inbound.is_some() && splits == (1, 1),
+        "{flow_report}"
+    );
 }
