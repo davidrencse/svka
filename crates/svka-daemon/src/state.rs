@@ -1,4 +1,5 @@
 use std::time::Instant;
+use svka_analyze::tables::TableMitm;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -34,6 +35,7 @@ pub struct DaemonHealth {
 pub struct DaemonState {
     fold: StreamFold,
     flows: FlowTracker,
+    mitm: TableMitm,
     health: DaemonHealth,
     started: Instant,
 }
@@ -50,6 +52,7 @@ impl DaemonState {
         Self {
             fold: StreamFold::default(),
             flows: FlowTracker::new(limits),
+            mitm: TableMitm::new(),
             health: DaemonHealth::default(),
             started: Instant::now(),
         }
@@ -85,6 +88,7 @@ impl DaemonState {
         for event in events {
             self.fold.push(event);
             self.flows.apply(event);
+            self.mitm.apply(event);
         }
         let count = u64::try_from(events.len()).unwrap_or(u64::MAX);
         self.health.events_received = self.health.events_received.saturating_add(count);
@@ -181,8 +185,9 @@ impl DaemonState {
             "status" => Ok(self.status()),
             "tables" => Ok(self.tables()),
             "flows" => serde_json::to_value(self.flows.report()).map_err(|error| error.to_string()),
+            "mitm" => serde_json::to_value(self.mitm.report()).map_err(|error| error.to_string()),
             other => Err(format!(
-                "unknown method {other}; use status, tables, or flows"
+                "unknown method {other}; use status, tables, flows, or mitm"
             )),
         }
     }

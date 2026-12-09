@@ -154,6 +154,12 @@ fn cli_check() -> Value {
     let (status_ok, status_text) = run(&cli, &["daemon", "status"]);
     let (flows_ok, flows_text) = run(&cli, &["daemon", "flows", "--json"]);
     let (tables_ok, tables_text) = run(&cli, &["daemon", "tables"]);
+    let (mitm_ok, mitm_text) = run(&cli, &["daemon", "mitm", "--json"]);
+    assert!(
+        mitm_ok
+            && serde_json::from_str::<Value>(&mitm_text).is_ok_and(|value| value["arp"].is_array()),
+        "{mitm_text}"
+    );
     assert!(status_ok && status_text.contains("level:"), "{status_text}");
     assert!(
         flows_ok
@@ -162,7 +168,7 @@ fn cli_check() -> Value {
         "{flows_text}"
     );
     assert!(tables_ok && tables_text.contains("routes"), "{tables_text}");
-    json!({"status": status_text, "tables": tables_text})
+    json!({"status": status_text, "tables": tables_text, "mitm": mitm_text})
 }
 
 fn sample(pid: u32) -> (u64, f64) {

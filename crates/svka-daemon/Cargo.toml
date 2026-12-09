@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+svka-analyze.workspace = true
 svka-model.workspace = true
 svka-collect-windows.workspace = true
 svka-normalize.workspace = true

@@ -59,6 +59,12 @@ struct Profile {
     evidence: Vec<GatewayEvent>,
 }
 
+fn same(left: &GatewayIdentity, right: &GatewayIdentity) -> bool {
+    left.interface == right.interface
+        && left.gateway == right.gateway
+        && (left.mac.is_none() || right.mac.is_none() || left.mac == right.mac)
+}
+
 #[must_use]
 pub fn confidence(indicators: &BTreeSet<Indicator>) -> Option<Confidence> {
     if indicators.is_empty() {
@@ -129,14 +135,17 @@ impl GatewayWatch {
             return Vec::new();
         };
         let previous = state.current.get(&identity.interface).cloned();
-        let changed = previous.as_ref().is_some_and(|old| *old != identity);
+        let changed = previous.as_ref().is_some_and(|old| !same(old, &identity));
         let link_was_down = state.link_down.remove(&identity.interface);
         let untrusted = match &state.trusted {
             Some(trusted) => {
                 !trusted.contains(&(identity.gateway, identity.mac))
                     && !trusted.contains(&(identity.gateway, None))
             }
-            None => !state.history.is_empty() && !state.history.contains(&identity),
+            None => {
+                !state.history.is_empty()
+                    && !state.history.iter().any(|known| same(known, &identity))
+            }
         };
         let mut raised = Vec::new();
         let mut push = |indicator| {

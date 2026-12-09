@@ -651,6 +651,9 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "svka-collect-windows",
+ "svka-model",
+ "svka-normalize",
  "svka-parse",
 ]
 
@@ -698,6 +701,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "svka-analyze",
  "svka-collect-windows",
  "svka-ipc",
  "svka-model",

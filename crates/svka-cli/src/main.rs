@@ -34,7 +34,7 @@ commands:
   hosts             entries in the hosts file
   processes         programs seen with network sockets
   snapshot          everything above as one JSON document, suitable for --from and replay
-  daemon [status|tables|flows]  ask the svkad service for its health, live tables, or flows
+  daemon [status|tables|flows|mitm]  ask the svkad service for its health, live tables, flows, or manipulation indicators
   monitor           stream changes to interfaces, routes, neighbors, and sockets as JSON Lines
   events FILE       check a recorded monitor stream and summarize what changed
   flows FILE        connections rebuilt from a recorded monitor stream, with owning process and name

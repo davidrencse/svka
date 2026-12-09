@@ -4,7 +4,7 @@ use std::process::ExitCode;
 use serde_json::Value;
 use svka_state::flows::FlowReport;
 
-const METHODS: [&str; 3] = ["status", "tables", "flows"];
+const METHODS: [&str; 4] = ["status", "tables", "flows", "mitm"];
 
 #[cfg(windows)]
 fn ask(method: &str) -> Result<Value, String> {
@@ -129,6 +129,17 @@ pub fn command(positional: &[String], json: bool) -> ExitCode {
     let rendered = match method {
         "status" => render_status(&value),
         "tables" => render_tables(&value),
+        "mitm" => match serde_json::from_value::<svka_analyze::mitm::MitmReport>(value) {
+            Ok(report) => crate::mitm::render(
+                &report,
+                report.counters.frames,
+                &std::collections::BTreeMap::new(),
+            ),
+            Err(error) => {
+                eprintln!("svkad sent a mitm report this svka cannot read: {error}");
+                return ExitCode::from(65);
+            }
+        },
         _ => match serde_json::from_value::<FlowReport>(value) {
             Ok(report) => crate::flows::render(&report),
             Err(error) => {
