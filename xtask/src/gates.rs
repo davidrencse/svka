@@ -187,6 +187,12 @@ fn fuzz_gate(root: &Path) -> Outcome {
             let mut outcome = Outcome::from_problems(&run.failures, run.targets.len());
             if let Some(metrics) = outcome.metrics.as_mut() {
                 metrics.insert("seconds_per_target".to_owned(), Value::from(run.seconds));
+                let runs: Map<String, Value> = run
+                    .runs
+                    .iter()
+                    .map(|(target, count)| (target.clone(), Value::from(*count)))
+                    .collect();
+                metrics.insert("executed_inputs".to_owned(), Value::Object(runs));
                 metrics.insert("targets".to_owned(), Value::from(run.targets.clone()));
             }
             outcome.command = Some(run.command);

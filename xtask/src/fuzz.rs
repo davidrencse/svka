@@ -10,6 +10,7 @@ pub struct FuzzRun {
     pub targets: Vec<String>,
     pub seconds: u64,
     pub failures: Vec<String>,
+    pub runs: Vec<(String, u64)>,
     pub output: String,
     pub command: String,
 }
@@ -49,6 +50,7 @@ pub fn run(root: &Path) -> Result<FuzzRun, String> {
     let targets = targets(root);
     let seconds = seconds();
     let mut failures = Vec::new();
+    let mut runs = Vec::new();
     let mut output = String::new();
     let budget = format!("-max_total_time={seconds}");
     for target in &targets {
@@ -80,15 +82,39 @@ pub fn run(root: &Path) -> Result<FuzzRun, String> {
         if !result.status.success() {
             failures.push(format!("{target} exited with {:?}", result.status.code()));
         }
+        match executed(&text) {
+            Some(count) if count > 0 => runs.push((target.clone(), count)),
+            _ => failures.push(format!("{target} reported no executed inputs")),
+        }
     }
     Ok(FuzzRun {
         targets,
         seconds,
         failures,
+        runs,
         output,
         command: format!(
             "rustup run nightly cargo fuzz run TARGET fuzz/corpus/TARGET fuzz/seeds/TARGET -- {budget} {}",
             LIBFUZZER_LIMITS.join(" ")
         ),
     })
+}
+
+pub fn executed(stderr: &str) -> Option<u64> {
+    stderr.lines().rev().find_map(|line| {
+        let rest = line.trim().strip_prefix("Done ")?;
+        rest.split_whitespace().next()?.parse().ok()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::executed;
+
+    #[test]
+    fn reads_the_libfuzzer_run_count() {
+        let stderr = "#1024 pulse cov: 30\nDone 4183920 runs in 61 second(s)\n";
+        assert_eq!(executed(stderr), Some(4_183_920));
+        assert_eq!(executed("crash"), None);
+    }
 }
