@@ -753,6 +753,7 @@ dependencies = [
  "svka-collect-windows",
  "svka-daemon",
  "svka-ipc",
+ "svka-journal",
  "svka-model",
  "svka-normalize",
  "svka-parse",

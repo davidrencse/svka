@@ -2,6 +2,7 @@ mod baseline;
 mod exposure;
 mod findings;
 mod flows;
+mod journal;
 mod mitm;
 mod monitor;
 mod paths;
@@ -41,6 +42,8 @@ commands:
   flows FILE        connections rebuilt from a recorded monitor stream, with owning process and name
   mitm FILE [GW..]  ARP, DHCP, IPv6 router, and redirect manipulation indicators in a pcap or pcapng capture
   roots [PREVIOUS]  trust anchors in the Windows root stores checked against the Microsoft root list and an earlier roots --json output
+  journal verify DIR  check the hash chain of an svkad journal directory
+  journal purge DIR   delete the journal segments and the name hashing secret in DIR
   replay FILE       findings computed from a recorded snapshot instead of this computer
   baseline accept   record the current configuration as expected
   baseline status   show whether a baseline exists and what differs from it
@@ -50,13 +53,14 @@ options:
   --poll MS         how often monitor reads the socket tables, default 1000
   --baseline FILE   baseline location, default %LOCALAPPDATA%\\svka\\baseline.json";
 
-const COMMANDS: [&str; 25] = [
+const COMMANDS: [&str; 26] = [
     "daemon",
     "monitor",
     "events",
     "flows",
     "mitm",
     "roots",
+    "journal",
     "inspect",
     "path",
     "findings",
@@ -235,6 +239,9 @@ fn main() -> ExitCode {
     }
     if arguments.command == "daemon" {
         return service::command(&arguments.positional, arguments.json);
+    }
+    if arguments.command == "journal" {
+        return journal::command(&arguments.positional, arguments.json);
     }
     if arguments.command == "roots" {
         return roots::command(&arguments.positional, arguments.json);
