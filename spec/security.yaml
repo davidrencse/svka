@@ -70,7 +70,7 @@ ipc:
   transport_windows: named pipes svka-collector and svka-api with DACLs; collector pipe allows only the svkad service SID; API pipe allows Administrators and the local group svka-users
   transport_linux: Unix domain stream socket in /run/svka with mode 0660 owned by root:svka for collectord and svka:svka for the API, at M11
   framing: u32 big-endian length then payload; max 1 MiB
-  encoding: postcard-encoded serde types from svka-ipc with a Hello carrying protocol version and build id; mismatched build ids are rejected so both sides always share exact types
+  encoding: length prefixed JSON frames of serde types from svka-ipc capped at 1 MiB with a Hello carrying protocol version and build id; mismatched build ids are rejected so both sides always share exact types
   authentication: client process and token SID check on Windows; SO_PEERCRED uid check on Linux
 plugins:
   runtime: Wasmtime with the component model and WIT-defined interfaces
