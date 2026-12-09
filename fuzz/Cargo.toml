@@ -111,3 +111,9 @@ name = "journal_segment"
 path = "fuzz_targets/journal_segment.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "packet_stream"
+path = "fuzz_targets/packet_stream.rs"
+test = false
+doc = false

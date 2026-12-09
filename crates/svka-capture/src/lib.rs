@@ -16,6 +16,15 @@ mod ffi_dpapi;
 #[cfg(windows)]
 pub use ffi_dpapi::Dpapi;
 
+#[cfg(windows)]
+#[allow(unsafe_code)]
+mod ffi_wpcap;
+
+#[cfg(windows)]
+pub use ffi_wpcap::{Device, Session, Wpcap};
+
+pub mod stream;
+
 pub const MAGIC: &[u8; 8] = b"SVKACAP1";
 pub const KEY_FILE: &str = "data-key";
 pub const NONCE_BYTES: usize = 24;
