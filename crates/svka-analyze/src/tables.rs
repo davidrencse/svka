@@ -56,6 +56,7 @@ impl TableMitm {
             EventKind::Neighbor => self.neighbor(event, at_ms),
             EventKind::Route => self.route(event, at_ms),
             EventKind::Link => self.link(event),
+            EventKind::Dns => self.dns(event, at_ms),
             _ => {}
         }
     }
@@ -115,6 +116,28 @@ impl TableMitm {
                 at_ms,
             );
         }
+    }
+
+    fn dns(&mut self, event: &NetworkEvent, at_ms: u64) {
+        if event.payload.get("status").and_then(Value::as_u64) != Some(0) {
+            return;
+        }
+        let Some(name) = event.payload.get("name").and_then(Value::as_str) else {
+            return;
+        };
+        let results: Vec<String> = event
+            .payload
+            .get("results")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| item.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let addresses = crate::dns::parse_results(&results);
+        self.engine.dns.observe_answer(name, &addresses, at_ms);
     }
 
     fn link(&mut self, event: &NetworkEvent) {

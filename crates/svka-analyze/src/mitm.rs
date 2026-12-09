@@ -1,10 +1,11 @@
 use std::net::IpAddr;
 
 use serde::{Deserialize, Serialize};
-use svka_parse::{Application, Frame, Icmpv4, Icmpv6, Network, Transport};
+use svka_parse::{Application, DnsMessage, Frame, Icmpv4, Icmpv6, Network, Transport};
 
 use crate::arp::{ArpConfig, ArpFinding, ArpWatch, BindingSource};
 use crate::dhcp::{DhcpFinding, DhcpWatch};
+use crate::dns::{DnsFinding, DnsWatch};
 use crate::gateway::{
     GatewayFinding, GatewayIdentity, GatewayWatch, RedirectFinding, RedirectWatch,
 };
@@ -18,6 +19,8 @@ pub struct MitmCounters {
     pub dhcp: u64,
     pub ndp: u64,
     pub redirects: u64,
+    #[serde(default)]
+    pub dns: u64,
     pub ignored: u64,
 }
 
@@ -30,6 +33,8 @@ pub struct MitmReport {
     pub redirects: Vec<RedirectFinding>,
     #[serde(default)]
     pub routes: Vec<RouteFinding>,
+    #[serde(default)]
+    pub dns: Vec<DnsFinding>,
     pub counters: MitmCounters,
 }
 
@@ -42,6 +47,7 @@ impl MitmReport {
             && self.gateway.is_empty()
             && self.redirects.is_empty()
             && self.routes.is_empty()
+            && self.dns.is_empty()
     }
 }
 
@@ -52,7 +58,43 @@ pub struct MitmEngine {
     pub gateway: GatewayWatch,
     pub redirects: RedirectWatch,
     pub routes: RouteWatch,
+    pub dns: DnsWatch,
     counters: MitmCounters,
+}
+
+fn dns(frame: &Frame) -> Option<(IpAddr, IpAddr, u16, u16, &DnsMessage)> {
+    let (source, destination, transport) = match &frame.network {
+        Network::Ipv4 { header, transport } => (
+            IpAddr::V4(header.source),
+            IpAddr::V4(header.destination),
+            transport,
+        ),
+        Network::Ipv6 { header, transport } => (
+            IpAddr::V6(header.source),
+            IpAddr::V6(header.destination),
+            transport,
+        ),
+        _ => return None,
+    };
+    let Transport::Udp {
+        source_port,
+        destination_port,
+        application: Some(application),
+        ..
+    } = transport
+    else {
+        return None;
+    };
+    let Application::Dns(message) = application.as_ref() else {
+        return None;
+    };
+    Some((
+        source,
+        destination,
+        *source_port,
+        *destination_port,
+        message,
+    ))
 }
 
 impl Default for MitmEngine {
@@ -71,12 +113,25 @@ impl MitmEngine {
             gateway: GatewayWatch::new(),
             redirects: RedirectWatch::new(),
             routes: RouteWatch::default(),
+            dns: DnsWatch::new(),
             counters: MitmCounters::default(),
         }
     }
 
     pub fn observe_frame(&mut self, interface: u32, profile: &str, frame: &Frame, at_ms: u64) {
         self.counters.frames += 1;
+        if let Some((source, destination, source_port, destination_port, message)) = dns(frame) {
+            self.counters.dns += 1;
+            self.dns.observe_message(
+                source,
+                destination,
+                source_port,
+                destination_port,
+                message,
+                at_ms,
+            );
+            return;
+        }
         match &frame.network {
             Network::Arp(arp) => {
                 self.counters.arp += 1;
@@ -187,6 +242,7 @@ impl MitmEngine {
             gateway: self.gateway.findings(),
             redirects: self.redirects.findings(),
             routes: self.routes.findings(),
+            dns: self.dns.findings(),
             counters: self.counters.clone(),
         }
     }

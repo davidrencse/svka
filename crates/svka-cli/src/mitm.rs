@@ -80,8 +80,8 @@ pub fn render(report: &MitmReport, frames: u64, failures: &BTreeMap<ParseError, 
     let counters = &report.counters;
     let _ = writeln!(
         out,
-        "{frames} frames: {} ARP, {} DHCP, {} ICMPv6 neighbor discovery, {} redirects",
-        counters.arp, counters.dhcp, counters.ndp, counters.redirects
+        "{frames} frames: {} ARP, {} DHCP, {} DNS, {} ICMPv6 neighbor discovery, {} redirects",
+        counters.arp, counters.dhcp, counters.dns, counters.ndp, counters.redirects
     );
     for (error, count) in failures {
         let _ = writeln!(out, "{count} frames not parsed: {error}");
@@ -122,6 +122,26 @@ pub fn render(report: &MitmReport, frames: u64, failures: &BTreeMap<ParseError, 
                 out,
                 "  {:?} {} {}",
                 event.indicator, event.router, event.detail
+            );
+        }
+    }
+    for finding in &report.dns {
+        let _ = writeln!(
+            out,
+            "{} {} confidence: answers for {} indicators {}",
+            finding.detection_id,
+            level(finding.confidence),
+            finding.name,
+            names(&finding.indicators)
+        );
+        for event in &finding.evidence {
+            let addresses: Vec<String> = event.addresses.iter().map(ToString::to_string).collect();
+            let _ = writeln!(
+                out,
+                "  {:?} {} [{}]",
+                event.indicator,
+                event.detail,
+                addresses.join(", ")
             );
         }
     }
