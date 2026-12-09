@@ -9,6 +9,8 @@ use svka_ipc::{
     current_user_sid, handshake, read_frame, write_frame,
 };
 
+use svka_capture::{Caps, CaptureStore, Dpapi};
+
 use crate::record::FindingJournal;
 use crate::state::DaemonState;
 use crate::worker::{FrameParser, ParserWorker, WORKER_CONTAINER};
@@ -21,6 +23,7 @@ pub struct DaemonConfig {
     pub duration: Option<Duration>,
     pub journal: Option<(PathBuf, Option<u32>)>,
     pub parser: Option<PathBuf>,
+    pub capture: Option<(PathBuf, Caps)>,
 }
 
 #[must_use]
@@ -126,6 +129,12 @@ pub fn run(config: &DaemonConfig, stop: &Arc<AtomicBool>) -> Result<(), String> 
         match FindingJournal::open(directory, *retention) {
             Ok(journal) => initial.attach_journal(journal),
             Err(reason) => initial.journal_failed(reason),
+        }
+    }
+    if let Some((directory, caps)) = &config.capture {
+        match CaptureStore::open(directory, *caps, &Dpapi::default()) {
+            Ok(store) => initial.attach_capture(store),
+            Err(error) => initial.capture_failed(error.to_string()),
         }
     }
     if let Some(executable) = &config.parser {

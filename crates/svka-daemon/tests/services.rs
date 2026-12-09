@@ -74,6 +74,11 @@ fn journal_directory() -> PathBuf {
     Path::new(&data).join("svka-ci-journal")
 }
 
+fn capture_directory() -> PathBuf {
+    let data = std::env::var("ProgramData").expect("ProgramData");
+    Path::new(&data).join("svka-ci-capture")
+}
+
 fn install_services(capture: &Path) -> (Installed, String) {
     let program_files = std::env::var("ProgramFiles").expect("Program Files");
     let directory = Path::new(&program_files).join("svka-ci");
@@ -91,6 +96,7 @@ fn install_services(capture: &Path) -> (Installed, String) {
     assert!(ok, "collector install: {text}");
     let journal = journal_directory();
     let _ = std::fs::remove_dir_all(&journal);
+    let _ = std::fs::remove_dir_all(capture_directory());
     let (ok, text) = run(
         &installed.daemon,
         &[
@@ -98,6 +104,10 @@ fn install_services(capture: &Path) -> (Installed, String) {
             "--demand",
             "--journal",
             &journal.to_string_lossy(),
+            "--capture",
+            &capture_directory().to_string_lossy(),
+            "--capture-max-gib",
+            "1",
         ],
     );
     assert!(ok, "daemon install: {text}");
@@ -337,7 +347,34 @@ fn packet_capture_check(installed: &Installed) -> Value {
         "dropped": capture_reported["health"]["collector"]["packets_dropped"],
         "daemon": capture_reported["packets"],
         "parser_sid_granted": parser_acl.contains(&parser_sid),
+        "store": capture_reported["capture"],
+        "store_key_written": capture_directory().join(svka_capture::KEY_FILE).exists(),
+        "store_acl": Command::new("icacls")
+            .arg(capture_directory())
+            .output()
+            .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+            .unwrap_or_default(),
     })
+}
+
+fn check_packet_capture(packet_capture: &Value, report: &Value) {
+    assert!(packet_capture["daemon"].is_object(), "{report}");
+    assert_eq!(packet_capture["parser_sid_granted"], true, "{report}");
+    assert_eq!(
+        packet_capture["store"]["state"]["enabled"], true,
+        "{report}"
+    );
+    assert!(
+        packet_capture["store"]["state"]["error"].is_null(),
+        "{report}"
+    );
+    assert_eq!(packet_capture["store_key_written"], true, "{report}");
+    assert!(
+        packet_capture["store_acl"]
+            .as_str()
+            .is_some_and(|acl| acl.contains("svkad")),
+        "{report}"
+    );
 }
 
 #[test]
@@ -414,8 +451,7 @@ fn services_install_stream_recover_and_refuse_other_clients_on_ci_runners() {
     assert_eq!(running["journal"]["write_failures"], 0, "{report}");
     assert!(secret_written, "{report}");
     assert!(journal_acl.contains("svkad"), "{report}");
-    assert!(packet_capture["daemon"].is_object(), "{report}");
-    assert_eq!(packet_capture["parser_sid_granted"], true, "{report}");
+    check_packet_capture(&packet_capture, &report);
     let route_rows = tables["tables"]["routes"]["rows"].as_u64().unwrap_or(0);
     assert!(route_rows > 0, "{report}");
     assert_eq!(
@@ -436,6 +472,7 @@ fn services_install_stream_recover_and_refuse_other_clients_on_ci_runners() {
     );
     drop(installed);
     let _ = std::fs::remove_dir_all(journal_directory());
+    let _ = std::fs::remove_dir_all(capture_directory());
     let gone = status();
     assert!(
         gone.is_err(),

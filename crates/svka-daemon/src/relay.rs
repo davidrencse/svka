@@ -121,6 +121,7 @@ mod windows_relay {
                 let (uptime_ms, realtime_100ns) = svka_collect_windows::clock().unwrap_or((0, 0));
                 let ready = batcher.push(Packet {
                     at_ms: uptime_ms_at(packet.timestamp_ns, uptime_ms, realtime_100ns),
+                    wall_ns: packet.timestamp_ns,
                     link_type: packet.link_type,
                     data: packet.data,
                 });

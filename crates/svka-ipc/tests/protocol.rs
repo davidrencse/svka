@@ -87,11 +87,13 @@ fn frames_round_trip_every_message_kind() {
             packets: vec![
                 svka_ipc::Packet {
                     at_ms: 5,
+                    wall_ns: 0,
                     link_type: 1,
                     data: vec![0, 0x7f, 0x80, 0xff],
                 },
                 svka_ipc::Packet {
                     at_ms: 6,
+                    wall_ns: 0,
                     link_type: 1,
                     data: Vec::new(),
                 },
@@ -249,6 +251,7 @@ fn packet_bytes_reject_bad_hex_and_batches_stay_under_the_frame_cap() {
         };
         let packet = svka_ipc::Packet {
             at_ms: index,
+            wall_ns: 0,
             link_type: 1,
             data: vec![0xab; size],
         };
@@ -269,6 +272,7 @@ fn packet_bytes_reject_bad_hex_and_batches_stay_under_the_frame_cap() {
     assert!(largest <= svka_ipc::MAX_FRAME + 4);
     let oversized = svka_ipc::Packet {
         at_ms: 0,
+        wall_ns: 0,
         link_type: 1,
         data: vec![0; svka_ipc::MAX_PACKET_BYTES + 1],
     };

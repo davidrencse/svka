@@ -66,6 +66,7 @@ fn dns_query() -> Vec<u8> {
 fn packet(at_ms: u64, data: Vec<u8>) -> Packet {
     Packet {
         at_ms,
+        wall_ns: 0,
         link_type: 1,
         data,
     }
@@ -200,4 +201,105 @@ fn capture_targets_and_clock_mapping() {
         50_000
     );
     assert_eq!(uptime_ms_at(0, 50_000, now_100ns), 0);
+}
+
+struct PlainWrap;
+
+impl svka_capture::KeyWrap for PlainWrap {
+    fn wrap(&self, key: &[u8; 32]) -> Result<Vec<u8>, svka_capture::CaptureError> {
+        Ok(key.to_vec())
+    }
+
+    fn unwrap_key(&self, wrapped: &[u8]) -> Result<[u8; 32], svka_capture::CaptureError> {
+        wrapped
+            .try_into()
+            .map_err(|_| svka_capture::CaptureError::Key("length".to_owned()))
+    }
+}
+
+#[test]
+fn relayed_packets_are_kept_in_the_capture_store_only_when_enabled() {
+    let directory =
+        std::env::temp_dir().join(format!("svka-daemon-capture-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    let mut without = DaemonState::default();
+    without.packets(3, vec![packet(1, dns_query())]);
+    assert_eq!(without.status()["capture"]["state"]["enabled"], false);
+    assert!(without.status()["capture"]["store"].is_null());
+
+    let caps = svka_capture::Caps::new(64 << 20, 3_600 * 1_000_000_000);
+    let store = svka_capture::CaptureStore::open(&directory, caps, &PlainWrap).expect("open");
+    let mut state = DaemonState::default();
+    state.attach_capture(store);
+    let base = 1_700_000_000_000_000_000u64;
+    let mut first = packet(1, dns_query());
+    first.wall_ns = base;
+    let mut second = packet(2, vec![9; 40]);
+    second.wall_ns = base + 1_000;
+    let mut raw = packet(3, vec![0x45; 28]);
+    raw.wall_ns = base + 2_000;
+    raw.link_type = 101;
+    state.packets(3, vec![first, second, raw]);
+    let capture = state.status()["capture"].clone();
+    assert_eq!(capture["state"]["stored"], 2, "{capture}");
+    assert_eq!(capture["state"]["skipped_link_type"], 1, "{capture}");
+    assert_eq!(capture["store"]["packets_written"], 2, "{capture}");
+    drop(state);
+
+    let mut reopened =
+        svka_capture::CaptureStore::open(&directory, caps, &PlainWrap).expect("reopen");
+    let read = reopened.read(base, base + 10_000, None).expect("read");
+    assert_eq!(read.len(), 2);
+    assert_eq!(read[0].interface, 3);
+    assert_eq!(read[0].data, dns_query());
+    assert_eq!(read[1].data, vec![9; 40]);
+    drop(reopened);
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn capture_arguments() {
+    let arguments: Vec<String> = [
+        "service",
+        "--capture",
+        "C:\\ProgramData\\svka-capture",
+        "--capture-max-gib",
+        "2",
+        "--capture-max-hours",
+        "6",
+    ]
+    .iter()
+    .map(|text| (*text).to_owned())
+    .collect();
+    let parsed = svka_daemon::parse(&arguments).expect("parse");
+    let (directory, caps) = svka_daemon::capture_config(&parsed).expect("capture");
+    assert_eq!(
+        directory,
+        std::path::PathBuf::from("C:\\ProgramData\\svka-capture")
+    );
+    assert_eq!(caps.size_bytes, 2 << 30);
+    assert_eq!(caps.age_ns, 6 * 3_600 * 1_000_000_000);
+    let defaults = svka_daemon::parse(&[
+        "service".to_owned(),
+        "--capture".to_owned(),
+        "C:\\x".to_owned(),
+    ])
+    .expect("parse");
+    let (_, caps) = svka_daemon::capture_config(&defaults).expect("capture");
+    assert_eq!(caps, svka_capture::Caps::default());
+    assert!(
+        svka_daemon::capture_config(&svka_daemon::parse(&["service".to_owned()]).expect("parse"))
+            .is_none()
+    );
+    for bad in [
+        ["--capture", "relative"],
+        ["--capture-max-gib", "0"],
+        ["--capture-max-hours", "9000"],
+    ] {
+        let arguments: Vec<String> = std::iter::once("service")
+            .chain(bad)
+            .map(str::to_owned)
+            .collect();
+        assert!(svka_daemon::parse(&arguments).is_err(), "{bad:?}");
+    }
 }

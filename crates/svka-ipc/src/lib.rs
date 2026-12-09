@@ -80,6 +80,8 @@ pub struct CollectorHealth {
 #[serde(deny_unknown_fields)]
 pub struct Packet {
     pub at_ms: u64,
+    #[serde(default)]
+    pub wall_ns: u64,
     pub link_type: u32,
     #[serde(with = "hex_bytes")]
     pub data: Vec<u8>,

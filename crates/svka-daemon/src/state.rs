@@ -8,6 +8,7 @@ use crate::worker::{FrameParser, WorkerLine};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use svka_capture::stream::StreamPacket;
+use svka_capture::{CaptureStore, Packet as StoredPacket};
 use svka_collect_windows::Table;
 use svka_ipc::{CollectorHealth, Packet};
 use svka_model::NetworkEvent;
@@ -40,6 +41,7 @@ pub struct DaemonHealth {
 pub type ParserFactory = Box<dyn Fn() -> Result<Box<dyn FrameParser>, String> + Send>;
 pub const PARSER_RETRY_SECONDS: u64 = 60;
 pub const MAX_PENDING: usize = 65_536;
+pub const ETHERNET_LINK: u32 = 1;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PacketHealth {
@@ -66,6 +68,17 @@ pub struct DaemonState {
     pending: VecDeque<(u64, u32, u64)>,
     sequence: u64,
     packets: PacketHealth,
+    capture: Option<CaptureStore>,
+    capture_state: CaptureState,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CaptureState {
+    pub enabled: bool,
+    pub stored: u64,
+    pub skipped_link_type: u64,
+    pub write_failures: u64,
+    pub error: Option<String>,
 }
 
 impl Default for DaemonState {
@@ -91,6 +104,48 @@ impl DaemonState {
             pending: VecDeque::new(),
             sequence: 0,
             packets: PacketHealth::default(),
+            capture: None,
+            capture_state: CaptureState::default(),
+        }
+    }
+
+    pub fn attach_capture(&mut self, store: CaptureStore) {
+        self.capture = Some(store);
+        self.capture_state.enabled = true;
+    }
+
+    pub fn capture_failed(&mut self, reason: String) {
+        self.capture_state.enabled = true;
+        self.capture_state.error = Some(reason);
+    }
+
+    fn store(&mut self, interface: u32, packets: &[Packet]) {
+        let Some(store) = self.capture.as_mut() else {
+            return;
+        };
+        for packet in packets {
+            if packet.link_type != ETHERNET_LINK {
+                self.capture_state.skipped_link_type =
+                    self.capture_state.skipped_link_type.saturating_add(1);
+                continue;
+            }
+            let record = StoredPacket {
+                timestamp_ns: packet.wall_ns,
+                interface,
+                data: packet.data.clone(),
+            };
+            match store.append(&record) {
+                Ok(()) => self.capture_state.stored = self.capture_state.stored.saturating_add(1),
+                Err(error) => {
+                    self.capture_state.write_failures =
+                        self.capture_state.write_failures.saturating_add(1);
+                    self.capture_state.error = Some(error.to_string());
+                }
+            }
+        }
+        if let Err(error) = store.flush() {
+            self.capture_state.write_failures = self.capture_state.write_failures.saturating_add(1);
+            self.capture_state.error = Some(error.to_string());
         }
     }
 
@@ -132,6 +187,7 @@ impl DaemonState {
     pub fn packets(&mut self, interface: u32, packets: Vec<Packet>) {
         let count = u64::try_from(packets.len()).unwrap_or(u64::MAX);
         self.packets.received = self.packets.received.saturating_add(count);
+        self.store(interface, &packets);
         if !self.parser_ready() {
             self.packets.dropped = self.packets.dropped.saturating_add(count);
             return;
@@ -324,6 +380,10 @@ impl DaemonState {
             "journal": self.journal.as_ref().map(|journal| &journal.health),
             "journal_error": self.journal_error,
             "packets": self.packets,
+            "capture": {
+                "state": self.capture_state,
+                "store": self.capture.as_ref().map(|store| &store.health),
+            },
             "stream_problems": self.fold.problems.len() as u64 + self.fold.problems_truncated,
             "flows": {
                 "open": report.open.len(),
