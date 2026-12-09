@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/svka-model", "crates/svka-collect-windows", "crates/svka-analyze", "crates/svka-normalize", "crates/svka-state", "crates/svka-assert", "crates/svka-cli", "crates/svka-ipc", "crates/svka-daemon", "crates/svka-parse", "crates/svka-journal", "xtask"]
+members = ["crates/svka-model", "crates/svka-collect-windows", "crates/svka-analyze", "crates/svka-normalize", "crates/svka-state", "crates/svka-assert", "crates/svka-cli", "crates/svka-ipc", "crates/svka-daemon", "crates/svka-parse", "crates/svka-journal", "crates/svka-capture", "xtask"]
 
 [workspace.package]
 version = "0.1.0"
@@ -27,6 +27,8 @@ svka-ipc = { path = "crates/svka-ipc" }
 svka-daemon = { path = "crates/svka-daemon" }
 svka-parse = { path = "crates/svka-parse" }
 svka-journal = { path = "crates/svka-journal" }
+svka-capture = { path = "crates/svka-capture" }
+chacha20poly1305 = "0.10.1"
 hmac = "0.12.1"
 sha2 = "0.10.9"
 sha1 = "0.10.6"
