@@ -108,6 +108,45 @@ impl NdpWatch {
         }
     }
 
+    #[must_use]
+    pub fn profiles(&self) -> Vec<String> {
+        self.profiles.keys().cloned().collect()
+    }
+
+    #[must_use]
+    pub fn known(&self, profile: &str) -> Vec<Router> {
+        self.profiles
+            .get(profile)
+            .map(|state| {
+                state
+                    .routers
+                    .values()
+                    .filter(|router| router.deprecated_at_ms.is_none())
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn seed(&mut self, profile: &str, routers: &[Router]) {
+        let Some(state) = self.profile(profile) else {
+            return;
+        };
+        for router in routers {
+            if state.routers.len() >= MAX_ROUTERS_PER_PROFILE {
+                break;
+            }
+            state
+                .routers
+                .entry(router.address)
+                .or_insert_with(|| Router {
+                    last_seen_ms: 0,
+                    deprecated_at_ms: None,
+                    ..router.clone()
+                });
+        }
+    }
+
     fn profile(&mut self, profile: &str) -> Option<&mut Profile> {
         if !self.profiles.contains_key(profile) && self.profiles.len() >= MAX_PROFILES {
             self.counters.untracked_profiles += 1;

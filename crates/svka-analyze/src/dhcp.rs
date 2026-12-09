@@ -11,6 +11,7 @@ const TRANSACTION_MEMORY_MS: u64 = 60_000;
 const MAX_TRANSACTIONS: usize = 256;
 const MAX_SERVERS_PER_PROFILE: usize = 32;
 const MAX_PROFILES: usize = 256;
+pub const HASHED: &str = "hmac:";
 const MAX_EVIDENCE: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -117,6 +118,7 @@ pub fn confidence(indicators: &BTreeSet<Indicator>) -> Option<Confidence> {
 #[derive(Default)]
 pub struct DhcpWatch {
     profiles: BTreeMap<String, Profile>,
+    wpad_hash: Option<crate::baseline::NameHash>,
     transactions: VecDeque<(u32, u64, BTreeSet<ServerIdentity>)>,
     pub untracked_profiles: u64,
 }
@@ -244,7 +246,20 @@ impl DhcpWatch {
             });
         }
         if let Some(previous) = &state.accepted {
-            let changed = previous.changed_fields(options);
+            let hashed;
+            let compared = match (&self.wpad_hash, &previous.wpad, &options.wpad) {
+                (Some(hash), Some(old), Some(new))
+                    if old.starts_with(HASHED) && !new.starts_with(HASHED) =>
+                {
+                    hashed = OptionSet {
+                        wpad: Some(hash(new)),
+                        ..options.clone()
+                    };
+                    &hashed
+                }
+                _ => options,
+            };
+            let changed = previous.changed_fields(compared);
             if !changed.is_empty() {
                 raised.push(DhcpEvent {
                     indicator: Indicator::H3,
@@ -289,6 +304,33 @@ impl DhcpWatch {
     #[must_use]
     pub fn profiles(&self) -> Vec<String> {
         self.profiles.keys().cloned().collect()
+    }
+
+    pub fn hash_wpad_with(&mut self, hash: crate::baseline::NameHash) {
+        self.wpad_hash = Some(hash);
+    }
+
+    #[must_use]
+    pub fn hashed_options(&self, options: &OptionSet) -> Option<OptionSet> {
+        let hash = self.wpad_hash.as_ref()?;
+        Some(OptionSet {
+            wpad: options.wpad.as_ref().map(|wpad| {
+                if wpad.starts_with(HASHED) {
+                    wpad.clone()
+                } else {
+                    hash(wpad)
+                }
+            }),
+            ..options.clone()
+        })
+    }
+
+    pub fn seed_options(&mut self, profile: &str, options: OptionSet) {
+        if let Some(state) = self.profiles.get_mut(profile)
+            && state.accepted.is_none()
+        {
+            state.accepted = Some(options);
+        }
     }
 
     pub fn seed(&mut self, profile: &str, servers: &BTreeSet<ServerIdentity>) {

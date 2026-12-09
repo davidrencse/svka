@@ -366,7 +366,7 @@ fn home(if_index: u32, next_hop: &str) -> Stream {
 }
 
 fn hasher() -> svka_analyze::tables::NameHash {
-    Box::new(|name: &str| format!("h{}", name.len()))
+    std::sync::Arc::new(|name: &str| format!("hmac:{}", name.len()))
 }
 
 #[test]

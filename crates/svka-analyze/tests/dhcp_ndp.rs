@@ -358,3 +358,149 @@ fn off_link_advertisements_and_trusted_profiles() {
     );
     assert_eq!(untrusted.findings()[0].confidence, Confidence::Low);
 }
+
+fn home_stream(if_index: u32) -> Vec<svka_model::NetworkEvent> {
+    use serde_json::json;
+    use svka_collect_windows::{Table, baseline};
+    use svka_normalize::events::{Sequencer, timestamp};
+    let mut sequencer = Sequencer::new(svka_model::SchemaVersion::new(0, 1, 0));
+    let time = timestamp("boot", 1_000, 0);
+    let mut events = Vec::new();
+    for (table, row) in [
+        (
+            Table::Adapters,
+            json!({"if_index": if_index, "luid": 99, "adapter_name": "{feed}", "oper_status": 1}),
+        ),
+        (
+            Table::InterfaceProfiles,
+            json!({"adapter_id": "{feed}", "network_name": "HomeNet", "profile": "private"}),
+        ),
+    ] {
+        for change in baseline(table, &[row]) {
+            events.push(sequencer.change(time, &change));
+        }
+    }
+    events
+}
+
+fn with_wpad(kind: u8, xid: u32, wpad: &str) -> Dhcpv4 {
+    Dhcpv4 {
+        wpad: Some(wpad.to_owned()),
+        ..dhcp_message(kind, xid, SERVER, SERVER)
+    }
+}
+
+fn hasher() -> svka_analyze::tables::NameHash {
+    std::sync::Arc::new(|text: &str| {
+        let digest = text.bytes().fold(7u64, |sum, byte| {
+            sum.wrapping_mul(31).wrapping_add(u64::from(byte))
+        });
+        format!("hmac:{digest:016x}")
+    })
+}
+
+fn restored(saved: svka_analyze::baseline::NetworkBaselines) -> svka_analyze::tables::TableMitm {
+    let mut mitm = svka_analyze::tables::TableMitm::new();
+    mitm.load_baselines(saved, hasher());
+    for event in home_stream(17) {
+        mitm.apply(&event);
+    }
+    mitm
+}
+
+#[test]
+fn baselines_carry_dhcp_options_with_a_hashed_wpad_and_ipv6_routers() {
+    use svka_analyze::baseline::NetworkBaselines;
+    use svka_analyze::tables::TableMitm;
+    let profile = "network:HomeNet";
+    let router = Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1);
+    let mut first = TableMitm::new();
+    first.load_baselines(NetworkBaselines::default(), hasher());
+    for event in home_stream(12) {
+        first.apply(&event);
+    }
+    first.engine.dhcp.observe(
+        profile,
+        Some(SERVER_MAC),
+        &with_wpad(5, 1, "http://wpad.home.example/wpad.dat"),
+        0,
+    );
+    first.engine.ndp.observe(
+        profile,
+        router,
+        255,
+        Some(SERVER_MAC),
+        &advertisement(SERVER_MAC, 1_800, &[]),
+        0,
+    );
+    let saved = first.export_baselines().expect("baselines");
+    let text = serde_json::to_string(&saved).expect("json");
+    assert!(
+        !text.contains("wpad.home") && !text.contains("HomeNet"),
+        "{text}"
+    );
+    let entry = saved.profiles.values().next().expect("profile");
+    assert_eq!(entry.ipv6_routers.len(), 1);
+    assert!(
+        entry
+            .dhcp_options
+            .as_ref()
+            .and_then(|options| options.wpad.as_deref())
+            .is_some_and(|wpad| wpad.starts_with("hmac:"))
+    );
+
+    let mut same = restored(saved.clone());
+    assert!(
+        same.engine
+            .dhcp
+            .observe(
+                profile,
+                Some(SERVER_MAC),
+                &with_wpad(5, 2, "http://wpad.home.example/wpad.dat"),
+                10
+            )
+            .is_empty()
+    );
+    assert!(
+        same.engine
+            .ndp
+            .observe(
+                profile,
+                router,
+                255,
+                Some(SERVER_MAC),
+                &advertisement(SERVER_MAC, 1_800, &[]),
+                10
+            )
+            .is_empty()
+    );
+
+    let mut changed = restored(saved);
+    let raised = changed.engine.dhcp.observe(
+        profile,
+        Some(SERVER_MAC),
+        &with_wpad(5, 3, "http://attacker.example/proxy.pac"),
+        10,
+    );
+    assert!(
+        raised
+            .iter()
+            .any(|event| event.changed.contains(&"wpad".to_owned())),
+        "{raised:?}"
+    );
+    let rogue = Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 0x66);
+    assert!(
+        !changed
+            .engine
+            .ndp
+            .observe(
+                profile,
+                rogue,
+                255,
+                Some(ROGUE_MAC),
+                &advertisement(ROGUE_MAC, 1_800, &[]),
+                20
+            )
+            .is_empty()
+    );
+}

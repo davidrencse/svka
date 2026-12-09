@@ -14,7 +14,7 @@ use crate::route::RouteEntry;
 const MAX_NEIGHBORS: usize = 16_384;
 const MAX_ROUTES: usize = 1_024;
 
-pub type NameHash = Box<dyn Fn(&str) -> String + Send>;
+pub use crate::baseline::NameHash;
 
 fn strip_guid(value: &str) -> String {
     value
@@ -65,6 +65,9 @@ impl TableMitm {
             .into_iter()
             .take(MAX_BASELINE_PROFILES)
             .collect();
+        self.engine
+            .dhcp
+            .hash_wpad_with(std::sync::Arc::clone(&hasher));
         self.hasher = Some(hasher);
         let live: Vec<String> = self.networks.values().cloned().collect();
         for name in live {
@@ -82,6 +85,10 @@ impl TableMitm {
         };
         self.engine.gateway.seed(&profile, &baseline.gateways);
         self.engine.dhcp.seed(&profile, &baseline.dhcp_servers);
+        if let Some(options) = baseline.dhcp_options {
+            self.engine.dhcp.seed_options(&profile, options);
+        }
+        self.engine.ndp.seed(&profile, &baseline.ipv6_routers);
     }
 
     #[must_use]
@@ -93,14 +100,20 @@ impl TableMitm {
         }
         let mut profiles = self.engine.gateway.profiles();
         profiles.extend(self.engine.dhcp.profiles());
+        profiles.extend(self.engine.ndp.profiles());
+        profiles.sort();
+        profiles.dedup();
         for profile in profiles {
             if !profile.starts_with("network:") || baselines.profiles.len() >= MAX_BASELINE_PROFILES
             {
                 continue;
             }
+            let (dhcp_servers, options) = self.engine.dhcp.known(&profile);
             let baseline = ProfileBaseline {
                 gateways: self.engine.gateway.known(&profile),
-                dhcp_servers: self.engine.dhcp.known(&profile).0,
+                dhcp_servers,
+                dhcp_options: options.and_then(|options| self.engine.dhcp.hashed_options(&options)),
+                ipv6_routers: self.engine.ndp.known(&profile),
             };
             if !baseline.is_empty() {
                 baselines.profiles.insert(hasher(&profile), baseline);

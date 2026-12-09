@@ -140,7 +140,7 @@ impl FindingJournal {
     #[must_use]
     pub fn name_hash(&self) -> NameHash {
         let hasher = self.hasher.clone();
-        Box::new(move |name: &str| format!("hmac:{}", hasher.name(name)))
+        std::sync::Arc::new(move |name: &str| format!("hmac:{}", hasher.name(name)))
     }
 
     pub fn load_baselines(&mut self) -> NetworkBaselines {
