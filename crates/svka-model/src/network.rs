@@ -215,6 +215,7 @@ pub enum EventKind {
     PacketSample,
     ResyncRequired,
     DropReport,
+    ConfigChange,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

@@ -53,3 +53,10 @@ path = "fuzz_targets/ipc_frame.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "firewall_change"
+path = "fuzz_targets/firewall_change.rs"
+test = false
+doc = false
+bench = false

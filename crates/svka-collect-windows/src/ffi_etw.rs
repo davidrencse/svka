@@ -6,17 +6,19 @@ use std::thread::JoinHandle;
 use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS};
 use windows::Win32::System::Diagnostics::Etw::{
     CONTROLTRACE_HANDLE, CloseTrace, ControlTraceW, EVENT_CONTROL_CODE_ENABLE_PROVIDER,
-    EVENT_RECORD, EVENT_TRACE_CONTROL_STOP, EVENT_TRACE_LOGFILEW, EVENT_TRACE_PROPERTIES,
-    EVENT_TRACE_REAL_TIME_MODE, EnableTraceEx2, OpenTraceW, PROCESS_TRACE_MODE_EVENT_RECORD,
-    PROCESS_TRACE_MODE_REAL_TIME, PROCESSTRACE_HANDLE, PROPERTY_DATA_DESCRIPTOR, ProcessTrace,
-    StartTraceW, TdhGetProperty, TdhGetPropertySize, WNODE_FLAG_TRACED_GUID,
+    EVENT_PROPERTY_INFO, EVENT_RECORD, EVENT_TRACE_CONTROL_STOP, EVENT_TRACE_LOGFILEW,
+    EVENT_TRACE_PROPERTIES, EVENT_TRACE_REAL_TIME_MODE, EnableTraceEx2, OpenTraceW,
+    PROCESS_TRACE_MODE_EVENT_RECORD, PROCESS_TRACE_MODE_REAL_TIME, PROCESSTRACE_HANDLE,
+    PROPERTY_DATA_DESCRIPTOR, ProcessTrace, PropertyStruct, StartTraceW, TRACE_EVENT_INFO,
+    TdhGetEventInformation, TdhGetProperty, TdhGetPropertySize, WNODE_FLAG_TRACED_GUID,
 };
 use windows::core::{GUID, HSTRING, PCWSTR, PWSTR};
 
 use crate::etw_decode::{
-    DNS_CLIENT_PROVIDER, KERNEL_NETWORK_KEYWORD_IPV4, KERNEL_NETWORK_KEYWORD_IPV6,
-    KERNEL_NETWORK_PROVIDER, KERNEL_PROCESS_KEYWORD_PROCESS, KERNEL_PROCESS_PROVIDER, TraceEvent,
-    decode_dns_query, decode_kernel_network, decode_kernel_process,
+    DNS_CLIENT_PROVIDER, FIREWALL_PROVIDER, KERNEL_NETWORK_KEYWORD_IPV4,
+    KERNEL_NETWORK_KEYWORD_IPV6, KERNEL_NETWORK_PROVIDER, KERNEL_PROCESS_KEYWORD_PROCESS,
+    KERNEL_PROCESS_PROVIDER, MAX_PROPERTIES, TraceEvent, decode_dns_query, decode_firewall_change,
+    decode_kernel_network, decode_kernel_process,
 };
 
 const SESSION_NAME: &str = "svka-monitor-kernel-network";
@@ -81,6 +83,65 @@ impl Properties {
     }
 }
 
+const MAX_EVENT_INFO_BYTES: u32 = 262_144;
+
+fn all_properties(record: &EVENT_RECORD) -> Vec<(String, u16, Vec<u8>)> {
+    let mut size: u32 = 0;
+    let _ = unsafe { TdhGetEventInformation(record, None, None, &raw mut size) };
+    if size == 0 || size > MAX_EVENT_INFO_BYTES {
+        return Vec::new();
+    }
+    let words = usize::try_from(size).unwrap_or(0).div_ceil(8);
+    let mut buffer = vec![0u64; words];
+    let info = buffer.as_mut_ptr().cast::<TRACE_EVENT_INFO>();
+    if unsafe { TdhGetEventInformation(record, None, Some(info), &raw mut size) } != 0 {
+        return Vec::new();
+    }
+    let raw: Vec<u8> = buffer.iter().flat_map(|word| word.to_le_bytes()).collect();
+    let read_u32 = |offset: usize| {
+        raw.get(offset..offset + 4)
+            .and_then(|slice| slice.try_into().ok())
+            .map(u32::from_le_bytes)
+    };
+    let count = read_u32(core::mem::offset_of!(
+        TRACE_EVENT_INFO,
+        TopLevelPropertyCount
+    ))
+    .and_then(|value| usize::try_from(value).ok())
+    .unwrap_or(0)
+    .min(MAX_PROPERTIES);
+    let array = core::mem::offset_of!(TRACE_EVENT_INFO, EventPropertyInfoArray);
+    let entry_size = size_of::<EVENT_PROPERTY_INFO>();
+    let mut properties = Vec::new();
+    for index in 0..count {
+        let start = array + index * entry_size;
+        let Some(slice) = raw.get(start..start + entry_size) else {
+            break;
+        };
+        let entry =
+            unsafe { core::ptr::read_unaligned(slice.as_ptr().cast::<EVENT_PROPERTY_INFO>()) };
+        if entry.Flags.0 & PropertyStruct.0 != 0 {
+            continue;
+        }
+        let in_type = unsafe { entry.Anonymous1.nonStructType }.InType;
+        let name_start = usize::try_from(entry.NameOffset).unwrap_or(usize::MAX);
+        let Some(tail) = raw.get(name_start..) else {
+            continue;
+        };
+        let units: Vec<u16> = tail
+            .chunks_exact(2)
+            .take(256)
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .take_while(|unit| *unit != 0)
+            .collect();
+        let name = String::from_utf16_lossy(&units);
+        if let Some(value) = property(record, &name) {
+            properties.push((name, in_type, value));
+        }
+    }
+    properties
+}
+
 unsafe extern "system" fn on_event(record: *mut EVENT_RECORD) {
     let Some(record) = (unsafe { record.as_ref() }) else {
         return;
@@ -96,6 +157,13 @@ unsafe extern "system" fn on_event(record: *mut EVENT_RECORD) {
         decode_kernel_network(id, data, header.TimeStamp).map(TraceEvent::Connection)
     } else if header.ProviderId == GUID::from_u128(KERNEL_PROCESS_PROVIDER) {
         decode_kernel_process(id, &|name| property(record, name), header.TimeStamp)
+    } else if header.ProviderId == GUID::from_u128(FIREWALL_PROVIDER) {
+        Some(decode_firewall_change(
+            id,
+            header.ProcessId,
+            &all_properties(record),
+            header.TimeStamp,
+        ))
     } else if header.ProviderId == GUID::from_u128(DNS_CLIENT_PROVIDER) {
         decode_dns_query(id, header.ProcessId, data, header.TimeStamp).map(TraceEvent::DnsQuery)
     } else {
@@ -187,6 +255,7 @@ impl EventTrace {
             KERNEL_PROCESS_PROVIDER,
             KERNEL_PROCESS_KEYWORD_PROCESS,
         );
+        let _ = enable(control, FIREWALL_PROVIDER, u64::MAX);
         let mut trace = Self {
             control,
             trace: PROCESSTRACE_HANDLE {

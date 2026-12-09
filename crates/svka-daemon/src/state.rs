@@ -170,6 +170,7 @@ impl DaemonState {
             "dns_events": self.fold.dns_queries,
             "process_starts": self.fold.process_starts,
             "process_exits": self.fold.process_exits,
+            "config_changes": self.fold.config_changes,
             "tables": tables,
             "problems": self.fold.problems.iter().map(ToString::to_string).collect::<Vec<_>>(),
         })

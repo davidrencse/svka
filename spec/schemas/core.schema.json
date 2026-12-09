@@ -137,7 +137,7 @@
         "collector_id": { "type": "string" },
         "collector_version": { "$ref": "#/$defs/SchemaVersion" },
         "time": { "$ref": "#/$defs/Timestamp" },
-        "kind": { "enum": ["link", "address", "route", "rule", "neighbor", "socket", "socket_lifecycle", "process_exec", "process_exit", "dns", "tls_hello", "arp", "ndp", "dhcp", "icmp_redirect", "nft_ruleset", "xfrm", "conntrack", "resolver_config", "proxy_config", "trust_anchor", "wifi", "firewall_ruleset", "wfp_filters", "packet_sample", "resync_required", "drop_report"] },
+        "kind": { "enum": ["link", "address", "route", "rule", "neighbor", "socket", "socket_lifecycle", "process_exec", "process_exit", "dns", "tls_hello", "arp", "ndp", "dhcp", "icmp_redirect", "nft_ruleset", "xfrm", "conntrack", "resolver_config", "proxy_config", "trust_anchor", "wifi", "firewall_ruleset", "wfp_filters", "packet_sample", "resync_required", "drop_report", "config_change"] },
         "operation": { "enum": ["snapshot", "add", "change", "delete"] },
         "payload": { "type": "object" }
       }

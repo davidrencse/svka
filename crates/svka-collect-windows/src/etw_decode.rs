@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use serde::{Deserialize, Serialize};
@@ -8,6 +9,8 @@ pub const KERNEL_NETWORK_PROVIDER: u128 = 0x7dd4_2a49_5329_4832_8dfd_43d9_7915_3
 pub const KERNEL_NETWORK_KEYWORD_IPV4: u64 = 0x10;
 pub const KERNEL_NETWORK_KEYWORD_IPV6: u64 = 0x20;
 pub const DNS_CLIENT_PROVIDER: u128 = 0x1c95_126e_7eea_49a9_a3fe_a378_b03d_db4d;
+pub const FIREWALL_PROVIDER: u128 = 0xd1bc_9aff_2abf_4d71_9146_ecb2_a986_eb85;
+pub const MAX_PROPERTIES: usize = 64;
 pub const DNS_QUERY_COMPLETED: u16 = 3008;
 pub const KERNEL_PROCESS_PROVIDER: u128 = 0x22fb_2cd6_0e7b_422b_a0c7_2fad_1fd0_e716;
 pub const KERNEL_PROCESS_KEYWORD_PROCESS: u64 = 0x10;
@@ -77,6 +80,122 @@ pub enum TraceEvent {
     DnsQuery(DnsQueryEvent),
     ProcessStart(ProcessStartEvent),
     ProcessStop(ProcessStopEvent),
+    FirewallChange(FirewallChangeEvent),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FirewallChangeEvent {
+    pub event_id: u16,
+    pub pid: u32,
+    pub properties: std::collections::BTreeMap<String, String>,
+    pub observed_100ns: i64,
+}
+
+impl FirewallChangeEvent {
+    fn find(&self, needle: &str) -> Option<&str> {
+        self.properties
+            .iter()
+            .find(|(name, _)| name.to_ascii_lowercase().contains(needle))
+            .map(|(_, value)| value.as_str())
+    }
+
+    #[must_use]
+    pub fn modifying_application(&self) -> Option<&str> {
+        self.find("modifyingapplication")
+    }
+
+    #[must_use]
+    pub fn modifying_user(&self) -> Option<&str> {
+        self.find("modifyinguser")
+    }
+}
+
+fn sid_text(data: &[u8]) -> Option<String> {
+    let revision = *data.first()?;
+    let count = usize::from(*data.get(1)?);
+    let authority = data.get(2..8)?;
+    let mut value: u64 = 0;
+    for byte in authority {
+        value = (value << 8) | u64::from(*byte);
+    }
+    let mut text = format!("S-{revision}-{value}");
+    for index in 0..count {
+        let start = 8 + index * 4;
+        let part = u32::from_le_bytes(bytes::<4>(data, start)?);
+        text.push('-');
+        text.push_str(&part.to_string());
+    }
+    Some(text)
+}
+
+fn hex(data: &[u8]) -> String {
+    let mut text = String::new();
+    for byte in data.iter().take(256) {
+        let _ = write!(text, "{byte:02x}");
+    }
+    text
+}
+
+#[must_use]
+pub fn render_property(in_type: u16, data: &[u8]) -> String {
+    let rendered = match in_type {
+        1 => text(data, 0).map(|(value, _)| value).or_else(|| {
+            let units: Vec<u16> = data
+                .chunks_exact(2)
+                .take(MAX_TEXT_UNITS)
+                .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+                .collect();
+            Some(String::from_utf16_lossy(&units))
+        }),
+        2 => Some(
+            String::from_utf8_lossy(&data[..data.len().min(MAX_TEXT_UNITS)])
+                .trim_end_matches('\0')
+                .to_owned(),
+        ),
+        3 => bytes::<1>(data, 0).map(|value| i8::from_le_bytes(value).to_string()),
+        4 => bytes::<1>(data, 0).map(|value| value[0].to_string()),
+        5 => bytes::<2>(data, 0).map(|value| i16::from_le_bytes(value).to_string()),
+        6 => bytes::<2>(data, 0).map(|value| u16::from_le_bytes(value).to_string()),
+        7 => bytes::<4>(data, 0).map(|value| i32::from_le_bytes(value).to_string()),
+        8 | 13 => bytes::<4>(data, 0).map(|value| u32::from_le_bytes(value).to_string()),
+        9 => bytes::<8>(data, 0).map(|value| i64::from_le_bytes(value).to_string()),
+        10 | 17 => bytes::<8>(data, 0).map(|value| u64::from_le_bytes(value).to_string()),
+        15 => bytes::<16>(data, 0).map(|value| {
+            let first = u32::from_le_bytes([value[0], value[1], value[2], value[3]]);
+            let second = u16::from_le_bytes([value[4], value[5]]);
+            let third = u16::from_le_bytes([value[6], value[7]]);
+            format!(
+                "{first:08x}-{second:04x}-{third:04x}-{}-{}",
+                hex(&value[8..10]),
+                hex(&value[10..16])
+            )
+        }),
+        19 => sid_text(data),
+        20 => bytes::<4>(data, 0).map(|value| format!("0x{:x}", u32::from_le_bytes(value))),
+        21 => bytes::<8>(data, 0).map(|value| format!("0x{:x}", u64::from_le_bytes(value))),
+        _ => None,
+    };
+    rendered.unwrap_or_else(|| format!("hex:{}", hex(data)))
+}
+
+#[must_use]
+pub fn decode_firewall_change(
+    event_id: u16,
+    pid: u32,
+    properties: &[(String, u16, Vec<u8>)],
+    observed_100ns: i64,
+) -> TraceEvent {
+    TraceEvent::FirewallChange(FirewallChangeEvent {
+        event_id,
+        pid,
+        properties: properties
+            .iter()
+            .take(MAX_PROPERTIES)
+            .map(|(name, in_type, data)| (name.clone(), render_property(*in_type, data)))
+            .collect(),
+        observed_100ns,
+    })
 }
 
 fn number<const N: usize>(value: Option<Vec<u8>>) -> Option<[u8; N]> {
@@ -348,6 +467,64 @@ mod tests {
         };
         assert_eq!((event.exit_100ns, event.exit_code), (950, 3));
         assert!(decode_kernel_process(5, &lookup, 4).is_none());
+    }
+
+    #[test]
+    fn firewall_properties_render_by_type_and_name_the_modifier() {
+        let sid = [1u8, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 32, 2, 0, 0];
+        assert_eq!(render_property(19, &sid), "S-1-5-32-544");
+        assert_eq!(
+            render_property(19, &sid[..9]),
+            format!("hex:{}", hex(&sid[..9]))
+        );
+        assert_eq!(render_property(8, &7u32.to_le_bytes()), "7");
+        assert_eq!(render_property(7, &(-2i32).to_le_bytes()), "-2");
+        assert_eq!(render_property(20, &255u32.to_le_bytes()), "0xff");
+        assert_eq!(render_property(4, &[9]), "9");
+        assert_eq!(render_property(8, &[1, 2]), "hex:0102");
+        let guid = 0x1c95_126e_7eea_49a9_a3fe_a378_b03d_db4du128;
+        let mut guid_bytes = Vec::new();
+        guid_bytes.extend_from_slice(&0x1c95_126eu32.to_le_bytes());
+        guid_bytes.extend_from_slice(&0x7eeau16.to_le_bytes());
+        guid_bytes.extend_from_slice(&0x49a9u16.to_le_bytes());
+        guid_bytes.extend_from_slice(&guid.to_be_bytes()[8..]);
+        assert_eq!(
+            render_property(15, &guid_bytes),
+            "1c95126e-7eea-49a9-a3fe-a378b03ddb4d"
+        );
+        assert_eq!(render_property(1, &wide("svka-rule")), "svka-rule");
+        assert_eq!(render_property(2, b"ansi"), "ansi");
+        assert_eq!(render_property(99, &[0xab]), "hex:ab");
+        let properties = vec![
+            ("RuleName".to_owned(), 1u16, wide("svka-monitor-check")),
+            ("ModifyingUser".to_owned(), 19u16, sid.to_vec()),
+            (
+                "ModifyingApplication".to_owned(),
+                1u16,
+                wide(r"C:\Windows\System32\wbem\WmiPrvSE.exe"),
+            ),
+        ];
+        let TraceEvent::FirewallChange(change) = decode_firewall_change(2097, 1234, &properties, 9)
+        else {
+            panic!("firewall change");
+        };
+        assert_eq!(
+            (change.event_id, change.pid, change.observed_100ns),
+            (2097, 1234, 9)
+        );
+        assert_eq!(change.modifying_user(), Some("S-1-5-32-544"));
+        assert!(
+            change
+                .modifying_application()
+                .is_some_and(|path| path.ends_with("WmiPrvSE.exe"))
+        );
+        let many: Vec<(String, u16, Vec<u8>)> = (0..200)
+            .map(|index| (format!("p{index:03}"), 8u16, vec![1, 0, 0, 0]))
+            .collect();
+        let TraceEvent::FirewallChange(bounded) = decode_firewall_change(1, 1, &many, 0) else {
+            panic!("firewall change");
+        };
+        assert_eq!(bounded.properties.len(), MAX_PROPERTIES);
     }
 
     #[test]

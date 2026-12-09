@@ -36,10 +36,11 @@ pub use config::{
 };
 pub use etw_decode::{
     ConnectionAction, ConnectionEvent, DNS_CLIENT_PROVIDER, DNS_QUERY_COMPLETED, DnsQueryEvent,
-    KERNEL_NETWORK_KEYWORD_IPV4, KERNEL_NETWORK_KEYWORD_IPV6, KERNEL_NETWORK_PROVIDER,
-    KERNEL_PROCESS_KEYWORD_PROCESS, KERNEL_PROCESS_PROVIDER, PROCESS_START, PROCESS_STOP,
-    ProcessStartEvent, ProcessStopEvent, TraceEvent, decode_dns_query, decode_kernel_network,
-    decode_kernel_process, kernel_network_action,
+    FIREWALL_PROVIDER, FirewallChangeEvent, KERNEL_NETWORK_KEYWORD_IPV4,
+    KERNEL_NETWORK_KEYWORD_IPV6, KERNEL_NETWORK_PROVIDER, KERNEL_PROCESS_KEYWORD_PROCESS,
+    KERNEL_PROCESS_PROVIDER, MAX_PROPERTIES, PROCESS_START, PROCESS_STOP, ProcessStartEvent,
+    ProcessStopEvent, TraceEvent, decode_dns_query, decode_firewall_change, decode_kernel_network,
+    decode_kernel_process, kernel_network_action, render_property,
 };
 pub use types::{
     Adapter, BootIdentity, Family, HostSnapshot, ImagePathSource, InterfaceMetric, KernelRoute,

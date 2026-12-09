@@ -93,6 +93,7 @@ pub fn summary_json(folded: &StreamFold, errors: &[String]) -> Value {
         "dns_events": folded.dns_queries,
         "process_starts": folded.process_starts,
         "process_exits": folded.process_exits,
+        "config_changes": folded.config_changes,
         "tables": tables,
         "problems": folded.problems.iter().map(ToString::to_string).collect::<Vec<_>>(),
         "unreadable_lines": errors,
@@ -103,12 +104,13 @@ pub fn summary(folded: &StreamFold, errors: &[String]) -> String {
     let mut output = String::new();
     let _ = writeln!(
         output,
-        "{} events, {} per-process connection events, {} DNS query events, {} process starts, {} process exits",
+        "{} events, {} per-process connection events, {} DNS query events, {} process starts, {} process exits, {} attributed firewall changes",
         folded.events,
         folded.connections,
         folded.dns_queries,
         folded.process_starts,
-        folded.process_exits
+        folded.process_exits,
+        folded.config_changes
     );
     let rows: Vec<Vec<String>> = Table::ALL
         .iter()

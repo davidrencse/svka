@@ -153,13 +153,33 @@ fn check(events: &[Value], exercise: &Exercise) -> (String, bool) {
         .find(|event| event["kind"] == "process_exec")
         .map(|event| event["payload"].to_string())
         .unwrap_or_default();
+    let attributed: Vec<String> = events
+        .iter()
+        .filter(|event| {
+            event["kind"] == "config_change"
+                && event["payload"]["properties"]
+                    .as_object()
+                    .is_some_and(|properties| {
+                        properties.values().any(|value| {
+                            value
+                                .as_str()
+                                .is_some_and(|text| text.contains("svka-monitor-check"))
+                        })
+                    })
+        })
+        .map(|event| event["payload"].to_string())
+        .collect();
+    let config_total = events
+        .iter()
+        .filter(|event| event["kind"] == "config_change")
+        .count();
     let lifecycle_total = events
         .iter()
         .filter(|event| event["kind"] == "socket_lifecycle")
         .count();
     let ordered = |(added, removed): (Option<u64>, Option<u64>)| added.is_some() && added < removed;
     let report = format!(
-        "{} events; route {routes:?}; listener port {} {sockets:?}; firewall rule {rules:?}; {lifecycle_total} connection events, connect {connected:?} accept {accepted:?} from client port {}; github.com query {dns:?}; first dns payload {dns_sample}; child {} start {} exit {} same creation time {same_process}; first process payload {process_sample}",
+        "{} events; route {routes:?}; listener port {} {sockets:?}; firewall rule {rules:?}; {lifecycle_total} connection events, connect {connected:?} accept {accepted:?} from client port {}; github.com query {dns:?}; first dns payload {dns_sample}; child {} start {} exit {} same creation time {same_process}; first process payload {process_sample}; {config_total} firewall change events, for the test rule {attributed:?}",
         events.len(),
         exercise.port,
         exercise.client_port,
@@ -173,7 +193,8 @@ fn check(events: &[Value], exercise: &Exercise) -> (String, bool) {
         && connected.is_some()
         && accepted.is_some()
         && dns.is_some()
-        && same_process;
+        && same_process
+        && !attributed.is_empty();
     (report, passed)
 }
 

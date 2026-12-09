@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use svka_collect_windows::{
-    ChangeKind, ConnectionEvent, DnsQueryEvent, ProcessStartEvent, ProcessStopEvent, RowChange,
-    Table, TableFailure, TableState, TraceEvent,
+    ChangeKind, ConnectionEvent, DnsQueryEvent, FirewallChangeEvent, ProcessStartEvent,
+    ProcessStopEvent, RowChange, Table, TableFailure, TableState, TraceEvent,
 };
 use svka_model::{
     BootId, EventKind, EventOperation, NetworkEvent, SCHEMA_VERSION, SchemaVersion, SourceClock,
@@ -114,6 +114,9 @@ impl Sequencer {
                 (EventKind::ProcessExec, serde_json::to_value(start))
             }
             TraceEvent::ProcessStop(stop) => (EventKind::ProcessExit, serde_json::to_value(stop)),
+            TraceEvent::FirewallChange(change) => {
+                (EventKind::ConfigChange, serde_json::to_value(change))
+            }
         };
         let payload = match value {
             Ok(Value::Object(map)) => map,
@@ -195,6 +198,7 @@ pub struct StreamFold {
     pub dns_queries: u64,
     pub process_starts: u64,
     pub process_exits: u64,
+    pub config_changes: u64,
     pub problems: Vec<StreamProblem>,
     pub problems_truncated: u64,
     previous: Option<(u64, BootId, u64)>,
@@ -250,6 +254,7 @@ impl StreamFold {
                 | EventKind::Dns
                 | EventKind::ProcessExec
                 | EventKind::ProcessExit
+                | EventKind::ConfigChange
         ) {
             let payload = Value::Object(event.payload.clone());
             let decoded = match event.kind {
@@ -259,6 +264,8 @@ impl StreamFold {
                     .map(|_| &mut result.process_starts),
                 EventKind::ProcessExit => serde_json::from_value::<ProcessStopEvent>(payload)
                     .map(|_| &mut result.process_exits),
+                EventKind::ConfigChange => serde_json::from_value::<FirewallChangeEvent>(payload)
+                    .map(|_| &mut result.config_changes),
                 _ => serde_json::from_value::<ConnectionEvent>(payload)
                     .map(|_| &mut result.connections),
             };
