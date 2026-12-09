@@ -1,0 +1,7 @@
+{
+  "benchmark": "B-PIPE-01",
+  "source": "GitHub Actions run 48229698567 windows-latest",
+  "events_per_second_median": 200825,
+  "batch_commit_p99_micros": 6776,
+  "tolerance": 0.25
+}

@@ -70,7 +70,7 @@ verification:
     - {id: G-PROP, check: proptest suites with fixed seeds recorded in evidence}
     - {id: G-KANI, check: cargo kani on harness list}
     - {id: G-FUZZ, check: each fuzz target for a fixed time budget on PRs, longer nightly; crashes block}
-    - {id: G-BENCH, check: criterion compared to stored baseline; regression over 10 percent blocks unless approved}
+    - {id: G-BENCH, check: B-PIPE-01 harness compared to the stored per-platform baseline in bench/ and the event to state commit p99 budget; regression beyond the baseline tolerance blocks unless approved, tolerance 25 percent on shared CI runners and 10 percent on reference hardware}
     - {id: G-REPLAY, check: replay of every fixture twice and across two build configurations yields identical findings}
     - {id: G-LAB, check: lab scenarios with metric thresholds from lab.yaml}
     - {id: G-DIFF-KERNEL, check: forwarding model versus kernel differential tests}

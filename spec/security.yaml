@@ -37,6 +37,7 @@ privileges:
     svka-collectord:
       account: virtual service account NT SERVICE\svka-collectord
       group_memberships: [Performance Log Users, for real-time ETW sessions]
+      verified: GitHub Actions run 48229698567 showed Performance Log Users lets the virtual account start the real-time session but EnableTraceEx2 for Microsoft-Windows-Kernel-Network is refused with error 5, so per-process connection, DNS, and process events need full_visibility, under which the collector runs as LocalSystem and the event trace has no limitation
       elevation_needed_for: [WFP filter enumeration, image paths of processes owned by other users or elevated processes, Npcap capture when Npcap is restricted to administrators]
       elevation_policy: The service runs elevated only when the owner enables full_visibility in configuration; otherwise these items become visibility limitations.
       denied: [process creation, file writes outside the svka program data directory, outbound network connections]
