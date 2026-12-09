@@ -1,5 +1,6 @@
 pub mod sink;
 pub mod state;
+pub mod workload;
 
 #[cfg(windows)]
 pub mod collector;

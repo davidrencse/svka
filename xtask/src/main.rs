@@ -1,3 +1,4 @@
+mod bench;
 mod evidence;
 mod fuzz;
 mod gates;

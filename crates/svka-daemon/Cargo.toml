@@ -19,6 +19,10 @@ svka-ipc.workspace = true
 [target.'cfg(windows)'.dependencies]
 windows.workspace = true
 
+[[bench]]
+name = "pipeline"
+harness = false
+
 [lints.rust]
 unsafe_code = "deny"
 

@@ -21,6 +21,8 @@ jobs:
           SVKA_CAPTURE_DIR: ${{ github.workspace }}/capture
       - name: replay
         run: cargo xtask verify --profile full --gate G-REPLAY
+      - name: bench
+        run: cargo xtask verify --profile full --gate G-BENCH
       - name: capture
         if: always()
         uses: actions/upload-artifact@v7

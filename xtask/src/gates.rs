@@ -171,7 +171,35 @@ fn run_gate(root: &Path, files: &[String], gate_id: &str) -> Outcome {
         "G-VET" => Outcome::not_run("cargo-vet is not installed"),
         "G-REPLAY" => replay_gate(root),
         "G-FUZZ" => fuzz_gate(root),
+        "G-BENCH" => bench_gate(root),
         _ => Outcome::not_run("gate is not implemented yet in this milestone"),
+    }
+}
+
+fn bench_gate(root: &Path) -> Outcome {
+    match crate::bench::run(root, &cargo()) {
+        Ok(run) => {
+            let mut outcome = Outcome::from_problems(&run.problems, 1);
+            if let Some(metrics) = outcome.metrics.as_mut() {
+                metrics.insert("measured".to_owned(), run.measured);
+                metrics.insert(
+                    "baseline".to_owned(),
+                    run.baseline.unwrap_or(Value::String(
+                        "none recorded for this platform; only the commit latency budget was checked"
+                            .to_owned(),
+                    )),
+                );
+            }
+            outcome.command = Some(run.command);
+            outcome
+        }
+        Err(message) => Outcome {
+            status: GateStatus::Error,
+            command: Some("cargo bench -p svka-daemon --bench pipeline".to_owned()),
+            exit_code: None,
+            output: message,
+            metrics: None,
+        },
     }
 }
 

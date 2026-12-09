@@ -147,3 +147,25 @@ fn arguments_parse_and_reject_unknown_flags() {
     assert!(parse(&["console".to_owned(), "--seconds".to_owned()]).is_err());
     assert!(parse(&["console".to_owned(), "--bogus".to_owned()]).is_err());
 }
+
+#[test]
+fn the_benchmark_workload_is_a_consistent_stream_with_bounded_flows() {
+    use svka_daemon::workload::{Workload, generate};
+    let workload = Workload {
+        concurrent: 50,
+        new_per_second: 5,
+        dns_per_second: 3,
+        seconds: 20,
+    };
+    let events = generate(&workload, 7);
+    assert_eq!(events, generate(&workload, 7));
+    let mut state = DaemonState::default();
+    state.connected();
+    state.batch(&events);
+    let status = state.status();
+    assert_eq!(status["stream_problems"], 0, "{status}");
+    assert_eq!(status["flows"]["open"], 50, "{status}");
+    assert_eq!(status["flows"]["closed"], 100, "{status}");
+    assert_eq!(status["flows"]["counters"]["undecodable"], 0, "{status}");
+    assert_eq!(state.tables()["tables"]["tcp"]["rows"], 50);
+}
