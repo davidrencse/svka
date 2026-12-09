@@ -132,3 +132,59 @@ fn service_sids_match_windows() {
             .starts_with("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;S-1-5-80-")
     );
 }
+
+fn home_events(next_hop: &str, if_index: u32) -> Vec<svka_model::NetworkEvent> {
+    use svka_collect_windows::{Table, baseline};
+    use svka_normalize::events::{Sequencer, timestamp};
+    let mut sequencer = Sequencer::new(svka_model::SchemaVersion::new(0, 1, 0));
+    let time = timestamp("boot", 1_000, 0);
+    let mut events = Vec::new();
+    let tables = [
+        (
+            Table::Adapters,
+            json!({"if_index": if_index, "luid": 99, "adapter_name": "{feed}", "oper_status": 1}),
+        ),
+        (
+            Table::InterfaceProfiles,
+            json!({"adapter_id": "{feed}", "network_name": "HomeNet", "profile": "private"}),
+        ),
+        (
+            Table::Routes,
+            json!({"family": "ipv4", "if_index": if_index, "luid": 99, "destination": "0.0.0.0", "prefix_length": 0, "next_hop": next_hop, "metric": 25, "protocol": 3, "origin": 0, "loopback": false}),
+        ),
+    ];
+    for (table, row) in tables {
+        for change in baseline(table, &[row]) {
+            events.push(sequencer.change(time, &change));
+        }
+    }
+    events
+}
+
+#[test]
+fn network_baselines_persist_hashed_beside_the_journal() {
+    use svka_daemon::state::DaemonState;
+    let path = directory("baselines");
+    let mut state = DaemonState::default();
+    state.attach_journal(FindingJournal::open(&path, None).expect("open"));
+    state.batch(&home_events("192.168.7.1", 12));
+    let saved =
+        std::fs::read_to_string(path.join("network-baselines.json")).expect("baselines written");
+    assert!(!saved.contains("HomeNet"), "{saved}");
+    assert!(saved.contains("hmac:"), "{saved}");
+    drop(state);
+    let mut restarted = DaemonState::default();
+    restarted.attach_journal(FindingJournal::open(&path, None).expect("reopen"));
+    restarted.batch(&home_events("192.168.7.66", 15));
+    let report = restarted.answer("mitm").expect("mitm");
+    assert_eq!(
+        report["gateway"].as_array().map(Vec::len),
+        Some(1),
+        "{report}"
+    );
+    assert_eq!(report["gateway"][0]["profile"], "network:HomeNet");
+    drop(restarted);
+    svka_journal::purge(&path).expect("purge");
+    assert_eq!(std::fs::read_dir(&path).expect("dir").count(), 0);
+    let _ = std::fs::remove_dir_all(&path);
+}

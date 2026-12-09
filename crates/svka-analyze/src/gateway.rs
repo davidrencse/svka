@@ -59,6 +59,11 @@ struct Profile {
     evidence: Vec<GatewayEvent>,
 }
 
+fn same_router(left: &GatewayIdentity, right: &GatewayIdentity) -> bool {
+    left.gateway == right.gateway
+        && (left.mac.is_none() || right.mac.is_none() || left.mac == right.mac)
+}
+
 fn same(left: &GatewayIdentity, right: &GatewayIdentity) -> bool {
     left.interface == right.interface
         && left.gateway == right.gateway
@@ -111,6 +116,40 @@ impl GatewayWatch {
         }
     }
 
+    #[must_use]
+    pub fn known(&self, profile: &str) -> BTreeSet<(IpAddr, Option<Mac>)> {
+        self.profiles
+            .get(profile)
+            .map(|state| {
+                state
+                    .history
+                    .iter()
+                    .map(|identity| (identity.gateway, identity.mac))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    #[must_use]
+    pub fn profiles(&self) -> Vec<String> {
+        self.profiles.keys().cloned().collect()
+    }
+
+    pub fn seed(&mut self, profile: &str, known: &BTreeSet<(IpAddr, Option<Mac>)>) {
+        if let Some(state) = self.profile(profile) {
+            for (gateway, mac) in known {
+                if state.history.len() >= MAX_IDENTITIES_PER_PROFILE {
+                    break;
+                }
+                state.history.insert(GatewayIdentity {
+                    interface: 0,
+                    gateway: *gateway,
+                    mac: *mac,
+                });
+            }
+        }
+    }
+
     pub fn link_down(&mut self, profile: &str, interface: u32) {
         if let Some(state) = self.profile(profile) {
             state.link_down.insert(interface);
@@ -144,7 +183,10 @@ impl GatewayWatch {
             }
             None => {
                 !state.history.is_empty()
-                    && !state.history.iter().any(|known| same(known, &identity))
+                    && !state
+                        .history
+                        .iter()
+                        .any(|known| same_router(known, &identity))
             }
         };
         let mut raised = Vec::new();

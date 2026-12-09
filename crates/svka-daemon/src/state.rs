@@ -64,7 +64,9 @@ impl DaemonState {
         }
     }
 
-    pub fn attach_journal(&mut self, journal: FindingJournal) {
+    pub fn attach_journal(&mut self, mut journal: FindingJournal) {
+        let baselines = journal.load_baselines();
+        self.mitm.load_baselines(baselines, journal.name_hash());
         self.journal = Some(journal);
     }
 
@@ -111,6 +113,7 @@ impl DaemonState {
                     u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
                 });
             journal.record(&self.mitm.report(), now);
+            journal.save_baselines(self.mitm.export_baselines().as_ref(), now);
         }
         let count = u64::try_from(events.len()).unwrap_or(u64::MAX);
         self.health.events_received = self.health.events_received.saturating_add(count);

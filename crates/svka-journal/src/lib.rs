@@ -15,6 +15,7 @@ pub const SECRET_BYTES: usize = 32;
 const SEGMENT_PREFIX: &str = "journal-";
 const SEGMENT_SUFFIX: &str = ".jsonl";
 const SECRET_FILE: &str = "secret";
+pub const BASELINE_FILES: [&str; 2] = ["network-baselines.json", "network-baselines.json.new"];
 
 #[derive(Debug)]
 pub enum JournalError {
@@ -283,14 +284,17 @@ pub fn purge(directory: &Path) -> Result<usize, JournalError> {
         fs::remove_file(&path).map_err(|error| io(&error))?;
         removed += 1;
     }
-    let secret = directory.join(SECRET_FILE);
-    if secret.exists() {
-        fs::remove_file(&secret).map_err(|error| io(&error))?;
-        removed += 1;
+    for name in BASELINE_FILES.iter().chain(std::iter::once(&SECRET_FILE)) {
+        let path = directory.join(name);
+        if path.exists() {
+            fs::remove_file(&path).map_err(|error| io(&error))?;
+            removed += 1;
+        }
     }
     Ok(removed)
 }
 
+#[derive(Clone)]
 pub struct NameHasher {
     key: [u8; SECRET_BYTES],
 }

@@ -3,11 +3,16 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use svka_analyze::baseline::NetworkBaselines;
 use svka_analyze::mitm::MitmReport;
+use svka_analyze::tables::NameHash;
 use svka_journal::{DEFAULT_RETENTION_DAYS, Journal, NameHasher, SECRET_BYTES, visit};
 
 pub const RECORD_INTERVAL_MS: u64 = 1_000;
 pub const MAX_SEEN: usize = 65_536;
+pub const BASELINE_FILE: &str = svka_journal::BASELINE_FILES[0];
+pub const BASELINE_INTERVAL_MS: u64 = 60_000;
+const MAX_BASELINE_BYTES: u64 = 16 << 20;
 const HASHED_KEYS: [&str; 4] = ["name", "before", "after", "url"];
 const DROPPED_KEYS: [&str; 1] = ["detail"];
 const CATEGORIES: [&str; 8] = [
@@ -87,6 +92,8 @@ pub struct FindingJournal {
     seen: BTreeSet<String>,
     last_record_ms: Option<u64>,
     last_prune_day: Option<u64>,
+    last_baseline_ms: Option<u64>,
+    directory: std::path::PathBuf,
     pub health: JournalHealth,
 }
 
@@ -119,6 +126,8 @@ impl FindingJournal {
             seen,
             last_record_ms: None,
             last_prune_day: None,
+            last_baseline_ms: None,
+            directory: directory.to_path_buf(),
             health: JournalHealth {
                 directory: directory.display().to_string(),
                 retention_days: retention_days.unwrap_or(DEFAULT_RETENTION_DAYS),
@@ -126,6 +135,58 @@ impl FindingJournal {
                 ..JournalHealth::default()
             },
         })
+    }
+
+    #[must_use]
+    pub fn name_hash(&self) -> NameHash {
+        let hasher = self.hasher.clone();
+        Box::new(move |name: &str| format!("hmac:{}", hasher.name(name)))
+    }
+
+    pub fn load_baselines(&mut self) -> NetworkBaselines {
+        let path = self.directory.join(BASELINE_FILE);
+        let loaded = match std::fs::metadata(&path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return NetworkBaselines::default();
+            }
+            Err(error) => Err(error.to_string()),
+            Ok(metadata) if metadata.len() > MAX_BASELINE_BYTES => {
+                Err("network baselines exceed 16 MiB".to_owned())
+            }
+            Ok(_) => std::fs::read(&path)
+                .map_err(|error| error.to_string())
+                .and_then(|bytes| {
+                    serde_json::from_slice::<NetworkBaselines>(&bytes)
+                        .map_err(|error| error.to_string())
+                }),
+        };
+        loaded.unwrap_or_else(|error| {
+            self.health.last_error = Some(format!("{BASELINE_FILE} was not loaded: {error}"));
+            NetworkBaselines::default()
+        })
+    }
+
+    pub fn save_baselines(&mut self, baselines: Option<&NetworkBaselines>, now_unix_ms: u64) {
+        let Some(baselines) = baselines else {
+            return;
+        };
+        if self
+            .last_baseline_ms
+            .is_some_and(|last| now_unix_ms.saturating_sub(last) < BASELINE_INTERVAL_MS)
+        {
+            return;
+        }
+        self.last_baseline_ms = Some(now_unix_ms);
+        let path = self.directory.join(BASELINE_FILE);
+        let staging = self.directory.join(format!("{BASELINE_FILE}.new"));
+        let written = serde_json::to_vec(baselines)
+            .map_err(|error| error.to_string())
+            .and_then(|bytes| std::fs::write(&staging, bytes).map_err(|error| error.to_string()))
+            .and_then(|()| std::fs::rename(&staging, &path).map_err(|error| error.to_string()));
+        if let Err(error) = written {
+            self.health.write_failures += 1;
+            self.health.last_error = Some(format!("{BASELINE_FILE}: {error}"));
+        }
     }
 
     pub fn record(&mut self, report: &MitmReport, now_unix_ms: u64) {

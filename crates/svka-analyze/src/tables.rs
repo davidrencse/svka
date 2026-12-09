@@ -5,6 +5,7 @@ use serde_json::{Map, Value};
 use svka_model::{EventKind, EventOperation, NetworkEvent};
 use svka_parse::Mac;
 
+use crate::baseline::{MAX_BASELINE_PROFILES, NetworkBaselines, ProfileBaseline};
 use crate::gateway::GatewayIdentity;
 use crate::mitm::{MitmEngine, MitmReport};
 use crate::resolver::{Protocol, ResolverContact};
@@ -12,6 +13,8 @@ use crate::route::RouteEntry;
 
 const MAX_NEIGHBORS: usize = 16_384;
 const MAX_ROUTES: usize = 1_024;
+
+pub type NameHash = Box<dyn Fn(&str) -> String + Send>;
 
 fn strip_guid(value: &str) -> String {
     value
@@ -45,6 +48,8 @@ pub struct TableMitm {
     default_routes: BTreeMap<String, (u32, IpAddr)>,
     adapters: BTreeMap<u32, String>,
     networks: BTreeMap<String, String>,
+    pending: BTreeMap<String, ProfileBaseline>,
+    hasher: Option<NameHash>,
     pub ignored_rows: u64,
 }
 
@@ -52,6 +57,56 @@ impl TableMitm {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn load_baselines(&mut self, baselines: NetworkBaselines, hasher: NameHash) {
+        self.pending = baselines
+            .profiles
+            .into_iter()
+            .take(MAX_BASELINE_PROFILES)
+            .collect();
+        self.hasher = Some(hasher);
+        let live: Vec<String> = self.networks.values().cloned().collect();
+        for name in live {
+            self.seed_network(&name);
+        }
+    }
+
+    fn seed_network(&mut self, name: &str) {
+        let Some(hasher) = &self.hasher else {
+            return;
+        };
+        let profile = format!("network:{name}");
+        let Some(baseline) = self.pending.remove(&hasher(&profile)) else {
+            return;
+        };
+        self.engine.gateway.seed(&profile, &baseline.gateways);
+        self.engine.dhcp.seed(&profile, &baseline.dhcp_servers);
+    }
+
+    #[must_use]
+    pub fn export_baselines(&self) -> Option<NetworkBaselines> {
+        let hasher = self.hasher.as_ref()?;
+        let mut baselines = NetworkBaselines::default();
+        for (key, baseline) in &self.pending {
+            baselines.profiles.insert(key.clone(), baseline.clone());
+        }
+        let mut profiles = self.engine.gateway.profiles();
+        profiles.extend(self.engine.dhcp.profiles());
+        for profile in profiles {
+            if !profile.starts_with("network:") || baselines.profiles.len() >= MAX_BASELINE_PROFILES
+            {
+                continue;
+            }
+            let baseline = ProfileBaseline {
+                gateways: self.engine.gateway.known(&profile),
+                dhcp_servers: self.engine.dhcp.known(&profile).0,
+            };
+            if !baseline.is_empty() {
+                baselines.profiles.insert(hasher(&profile), baseline);
+            }
+        }
+        Some(baselines)
     }
 
     #[must_use]
@@ -84,6 +139,7 @@ impl TableMitm {
             && (self.networks.contains_key(&adapter) || self.networks.len() < MAX_ROUTES)
         {
             self.networks.insert(adapter, name.to_owned());
+            self.seed_network(name);
         }
     }
 

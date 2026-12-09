@@ -278,7 +278,38 @@ impl DhcpWatch {
         }
     }
 
+    #[must_use]
+    pub fn known(&self, profile: &str) -> (BTreeSet<ServerIdentity>, Option<OptionSet>) {
+        self.profiles
+            .get(profile)
+            .map(|state| (state.servers.clone(), state.accepted.clone()))
+            .unwrap_or_default()
+    }
+
+    #[must_use]
+    pub fn profiles(&self) -> Vec<String> {
+        self.profiles.keys().cloned().collect()
+    }
+
+    pub fn seed(&mut self, profile: &str, servers: &BTreeSet<ServerIdentity>) {
+        if !self.profiles.contains_key(profile) && self.profiles.len() >= MAX_PROFILES {
+            self.untracked_profiles += 1;
+            return;
+        }
+        let state = self.profiles.entry(profile.to_owned()).or_default();
+        for server in servers {
+            if state.servers.len() >= MAX_SERVERS_PER_PROFILE {
+                break;
+            }
+            state.servers.insert(server.clone());
+        }
+    }
+
     pub fn accept(&mut self, profile: &str, identity: ServerIdentity, options: OptionSet) {
+        if !self.profiles.contains_key(profile) && self.profiles.len() >= MAX_PROFILES {
+            self.untracked_profiles += 1;
+            return;
+        }
         let state = self.profiles.entry(profile.to_owned()).or_default();
         if state.servers.len() < MAX_SERVERS_PER_PROFILE {
             state.servers.insert(identity);

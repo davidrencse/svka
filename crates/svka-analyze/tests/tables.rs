@@ -350,3 +350,62 @@ fn without_configured_servers_resolver_use_is_not_judged() {
     assert!(mitm.report().resolvers.is_empty());
     assert_eq!(mitm.engine.resolvers.unevaluated, 1);
 }
+
+fn home(if_index: u32, next_hop: &str) -> Stream {
+    let mut stream = Stream::new();
+    stream.baseline(
+        Table::Adapters,
+        &[json!({"if_index": if_index, "luid": 99, "adapter_name": "{feed}", "oper_status": 1})],
+    );
+    stream.baseline(
+        Table::InterfaceProfiles,
+        &[json!({"adapter_id": "{feed}", "network_name": "HomeNet", "profile": "private"})],
+    );
+    stream.baseline(Table::Routes, &[json!({"family": "ipv4", "if_index": if_index, "luid": 99, "destination": "0.0.0.0", "prefix_length": 0, "next_hop": next_hop, "metric": 25, "protocol": 3, "origin": 0, "loopback": false})]);
+    stream
+}
+
+fn hasher() -> svka_analyze::tables::NameHash {
+    Box::new(|name: &str| format!("h{}", name.len()))
+}
+
+#[test]
+fn network_baselines_survive_a_restart_and_a_new_interface_index() {
+    let mut first = replay(&home(12, "192.168.7.1"));
+    assert!(first.export_baselines().is_none());
+    first.load_baselines(
+        svka_analyze::baseline::NetworkBaselines::default(),
+        hasher(),
+    );
+    let saved = first.export_baselines().expect("baselines");
+    let text = serde_json::to_string(&saved).expect("json");
+    assert!(!text.contains("HomeNet"), "{text}");
+    assert_eq!(saved.profiles.len(), 1);
+
+    let mut same = TableMitm::new();
+    same.load_baselines(saved.clone(), hasher());
+    for event in &home(17, "192.168.7.1").events {
+        same.apply(event);
+    }
+    assert!(
+        same.report().gateway.is_empty(),
+        "{:?}",
+        same.report().gateway
+    );
+
+    let mut rogue = TableMitm::new();
+    rogue.load_baselines(saved, hasher());
+    for event in &home(17, "192.168.7.66").events {
+        rogue.apply(event);
+    }
+    let report = rogue.report();
+    assert_eq!(report.gateway.len(), 1, "{:?}", report.gateway);
+    assert_eq!(report.gateway[0].profile, "network:HomeNet");
+
+    let mut fresh = replay(&home(17, "192.168.7.66"));
+    fresh.load_baselines(
+        svka_analyze::baseline::NetworkBaselines::default(),
+        hasher(),
+    );
+    assert!(fresh.report().gateway.is_empty());
+}

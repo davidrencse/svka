@@ -43,7 +43,7 @@ commands:
   mitm FILE [GW..] [dns=ADDR..]  ARP, DHCP, IPv6 router, redirect, DNS spoofing, and resolver bypass indicators in a pcap or pcapng capture; dns= names the resolvers the network hands out
   roots [PREVIOUS]  trust anchors in the Windows root stores checked against the Microsoft root list and an earlier roots --json output
   journal verify DIR  check the hash chain of an svkad journal directory
-  journal purge DIR   delete the journal segments and the name hashing secret in DIR
+  journal purge DIR   delete the journal segments, network baselines, and the name hashing secret in DIR
   replay FILE       findings computed from a recorded snapshot instead of this computer
   baseline accept   record the current configuration as expected
   baseline status   show whether a baseline exists and what differs from it
