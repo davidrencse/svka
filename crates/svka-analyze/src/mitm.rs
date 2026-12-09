@@ -1,0 +1,186 @@
+use std::net::IpAddr;
+
+use serde::{Deserialize, Serialize};
+use svka_parse::{Application, Frame, Icmpv4, Icmpv6, Network, Transport};
+
+use crate::arp::{ArpConfig, ArpFinding, ArpWatch, BindingSource};
+use crate::dhcp::{DhcpFinding, DhcpWatch};
+use crate::gateway::{
+    GatewayFinding, GatewayIdentity, GatewayWatch, RedirectFinding, RedirectWatch,
+};
+use crate::ndp::{NdpFinding, NdpWatch};
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MitmCounters {
+    pub frames: u64,
+    pub arp: u64,
+    pub dhcp: u64,
+    pub ndp: u64,
+    pub redirects: u64,
+    pub ignored: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MitmReport {
+    pub arp: Vec<ArpFinding>,
+    pub dhcp: Vec<DhcpFinding>,
+    pub ndp: Vec<NdpFinding>,
+    pub gateway: Vec<GatewayFinding>,
+    pub redirects: Vec<RedirectFinding>,
+    pub counters: MitmCounters,
+}
+
+impl MitmReport {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.arp.is_empty()
+            && self.dhcp.is_empty()
+            && self.ndp.is_empty()
+            && self.gateway.is_empty()
+            && self.redirects.is_empty()
+    }
+}
+
+pub struct MitmEngine {
+    pub arp: ArpWatch,
+    pub dhcp: DhcpWatch,
+    pub ndp: NdpWatch,
+    pub gateway: GatewayWatch,
+    pub redirects: RedirectWatch,
+    counters: MitmCounters,
+}
+
+impl Default for MitmEngine {
+    fn default() -> Self {
+        Self::new(ArpConfig::default())
+    }
+}
+
+impl MitmEngine {
+    #[must_use]
+    pub fn new(config: ArpConfig) -> Self {
+        Self {
+            arp: ArpWatch::new(config),
+            dhcp: DhcpWatch::new(),
+            ndp: NdpWatch::new(),
+            gateway: GatewayWatch::new(),
+            redirects: RedirectWatch::new(),
+            counters: MitmCounters::default(),
+        }
+    }
+
+    pub fn observe_frame(&mut self, interface: u32, profile: &str, frame: &Frame, at_ms: u64) {
+        self.counters.frames += 1;
+        match &frame.network {
+            Network::Arp(arp) => {
+                self.counters.arp += 1;
+                if !self.arp.observe_packet(interface, arp, at_ms).is_empty() {
+                    self.gateway.note_mitm_indicator(interface, at_ms);
+                }
+            }
+            Network::Ipv4 { header, transport } => match transport {
+                Transport::Udp {
+                    application: Some(application),
+                    ..
+                } => match application.as_ref() {
+                    Application::Dhcpv4(message) => {
+                        self.counters.dhcp += 1;
+                        if message.message_type == Some(5) {
+                            for router in &message.routers {
+                                self.arp.protect(interface, *router);
+                            }
+                        }
+                        self.dhcp.observe(profile, frame.source_mac, message, at_ms);
+                    }
+                    _ => self.counters.ignored += 1,
+                },
+                Transport::Icmpv4(Icmpv4::Redirect {
+                    gateway,
+                    original_destination,
+                    ..
+                }) => {
+                    self.counters.redirects += 1;
+                    self.redirects.observe(
+                        interface,
+                        IpAddr::V4(header.source),
+                        IpAddr::V4(*gateway),
+                        original_destination.map(IpAddr::V4),
+                        at_ms,
+                    );
+                }
+                _ => self.counters.ignored += 1,
+            },
+            Network::Ipv6 { header, transport } => match transport {
+                Transport::Icmpv6(Icmpv6::Redirect {
+                    target,
+                    destination,
+                    ..
+                }) => {
+                    self.counters.redirects += 1;
+                    self.redirects.observe(
+                        interface,
+                        IpAddr::V6(header.source),
+                        IpAddr::V6(*target),
+                        Some(IpAddr::V6(*destination)),
+                        at_ms,
+                    );
+                }
+                Transport::Icmpv6(message) => {
+                    self.counters.ndp += 1;
+                    let raised = self.ndp.observe(
+                        profile,
+                        header.source,
+                        header.hop_limit,
+                        frame.source_mac,
+                        message,
+                        at_ms,
+                    );
+                    if !raised.is_empty() {
+                        self.gateway.note_mitm_indicator(interface, at_ms);
+                    }
+                }
+                _ => self.counters.ignored += 1,
+            },
+            Network::Other { .. } => self.counters.ignored += 1,
+        }
+    }
+
+    pub fn observe_neighbor(
+        &mut self,
+        interface: u32,
+        ip: IpAddr,
+        mac: svka_parse::Mac,
+        profile: &str,
+        at_ms: u64,
+    ) {
+        let raised = match ip {
+            IpAddr::V4(address) => !self
+                .arp
+                .observe(interface, address, mac, BindingSource::NeighborTable, at_ms)
+                .is_empty(),
+            IpAddr::V6(address) => !self.ndp.neighbor(profile, address, mac, at_ms).is_empty(),
+        };
+        if raised {
+            self.gateway.note_mitm_indicator(interface, at_ms);
+        }
+    }
+
+    pub fn observe_gateway(&mut self, profile: &str, identity: GatewayIdentity, at_ms: u64) {
+        if let IpAddr::V4(address) = identity.gateway {
+            self.arp.protect(identity.interface, address);
+        }
+        self.gateway.observe(profile, identity, at_ms);
+    }
+
+    #[must_use]
+    pub fn report(&self) -> MitmReport {
+        MitmReport {
+            arp: self.arp.findings(),
+            dhcp: self.dhcp.findings(),
+            ndp: self.ndp.findings(),
+            gateway: self.gateway.findings(),
+            redirects: self.redirects.findings(),
+            counters: self.counters.clone(),
+        }
+    }
+}

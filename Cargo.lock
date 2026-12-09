@@ -677,6 +677,7 @@ dependencies = [
  "svka-ipc",
  "svka-model",
  "svka-normalize",
+ "svka-parse",
  "svka-state",
 ]
 

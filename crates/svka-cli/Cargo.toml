@@ -14,6 +14,7 @@ path = "src/main.rs"
 [dependencies]
 svka-collect-windows.workspace = true
 svka-analyze.workspace = true
+svka-parse.workspace = true
 svka-model.workspace = true
 svka-normalize.workspace = true
 svka-state.workspace = true

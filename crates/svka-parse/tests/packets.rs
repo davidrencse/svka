@@ -456,3 +456,102 @@ fn mac_text_round_trips() {
     assert!(Mac::try_from("02:00:00:00:00:0a:0b".to_owned()).is_err());
     assert!(Mac::try_from("zz:00:00:00:00:0a".to_owned()).is_err());
 }
+
+#[test]
+fn pcap_files_replay_into_frames() {
+    let first = arp(2, [192, 168, 1, 1], [192, 168, 1, 1]);
+    let second = ethernet(
+        0x0800,
+        None,
+        &ipv4(17, [9, 9, 9, 9], [1, 1, 1, 1], &udp(53, 1, &dns_response())),
+    );
+    let file = svka_parse::write_pcap(&[(1_500_000_000, &first), (2_000_000_001, &second)]);
+    let packets: Vec<_> = svka_parse::CaptureReader::new(&file)
+        .expect("pcap")
+        .collect::<Result<_, _>>()
+        .expect("packets");
+    assert_eq!(packets.len(), 2);
+    assert_eq!(packets[0].timestamp_ns, 1_500_000_000);
+    assert_eq!(packets[1].timestamp_ns, 2_000_000_001);
+    assert!(matches!(
+        packets[0]
+            .link
+            .parse(&packets[0].data)
+            .expect("frame")
+            .network,
+        Network::Arp(_)
+    ));
+    let mut cut = file.clone();
+    cut.truncate(file.len() - 3);
+    let results: Vec<_> = svka_parse::CaptureReader::new(&cut)
+        .expect("pcap")
+        .collect();
+    assert_eq!(results.len(), 2);
+    assert_eq!(results[1], Err(ParseError::Truncated));
+    let mut big = vec![0xa1, 0xb2, 0xc3, 0xd4, 0, 2, 0, 4];
+    big.extend_from_slice(&[0; 8]);
+    big.extend_from_slice(&65_535u32.to_be_bytes());
+    big.extend_from_slice(&1u32.to_be_bytes());
+    big.extend_from_slice(&3u32.to_be_bytes());
+    big.extend_from_slice(&7u32.to_be_bytes());
+    big.extend_from_slice(&u32::try_from(first.len()).expect("length").to_be_bytes());
+    big.extend_from_slice(&u32::try_from(first.len()).expect("length").to_be_bytes());
+    big.extend_from_slice(&first);
+    let packet = svka_parse::CaptureReader::new(&big)
+        .expect("big endian")
+        .next()
+        .expect("one")
+        .expect("packet");
+    assert_eq!(packet.timestamp_ns, 3_000_007_000);
+    assert!(svka_parse::CaptureReader::new(&[0; 24]).is_err());
+}
+
+fn block(kind: u32, body: &[u8]) -> Vec<u8> {
+    let padded = body.len().div_ceil(4) * 4;
+    let total = u32::try_from(12 + padded).expect("length");
+    let mut out = kind.to_le_bytes().to_vec();
+    out.extend_from_slice(&total.to_le_bytes());
+    out.extend_from_slice(body);
+    out.resize(8 + padded, 0);
+    out.extend_from_slice(&total.to_le_bytes());
+    out
+}
+
+#[test]
+fn pcapng_sections_interfaces_and_resolution() {
+    let frame = arp(1, [192, 168, 1, 50], [192, 168, 1, 1]);
+    let mut section = 0x1a2b_3c4du32.to_le_bytes().to_vec();
+    section.extend_from_slice(&[1, 0, 0, 0]);
+    section.extend_from_slice(&u64::MAX.to_le_bytes());
+    let mut interface = vec![1, 0, 0, 0];
+    interface.extend_from_slice(&65_535u32.to_le_bytes());
+    interface.extend_from_slice(&[9, 0, 1, 0, 9, 0, 0, 0, 0, 0, 0, 0]);
+    let ticks: u64 = 5_000_000_123;
+    let mut enhanced = 0u32.to_le_bytes().to_vec();
+    enhanced.extend_from_slice(&u32::try_from(ticks >> 32).expect("high").to_le_bytes());
+    enhanced.extend_from_slice(
+        &u32::try_from(ticks & 0xffff_ffff)
+            .expect("low")
+            .to_le_bytes(),
+    );
+    enhanced.extend_from_slice(&u32::try_from(frame.len()).expect("length").to_le_bytes());
+    enhanced.extend_from_slice(&u32::try_from(frame.len()).expect("length").to_le_bytes());
+    enhanced.extend_from_slice(&frame);
+    let mut file = block(0x0a0d_0d0a, &section);
+    file.extend(block(1, &interface));
+    file.extend(block(6, &enhanced));
+    file.extend(block(0x0bad, &[1, 2, 3, 4]));
+    let packets: Vec<_> = svka_parse::CaptureReader::new(&file)
+        .expect("pcapng")
+        .collect::<Result<_, _>>()
+        .expect("packets");
+    assert_eq!(packets.len(), 1);
+    assert_eq!(packets[0].timestamp_ns, 5_000_000_123);
+    assert_eq!(packets[0].link, svka_parse::LinkType::Ethernet);
+    let mut orphan = block(0x0a0d_0d0a, &section);
+    orphan.extend(block(6, &enhanced));
+    let results: Vec<_> = svka_parse::CaptureReader::new(&orphan)
+        .expect("pcapng")
+        .collect();
+    assert_eq!(results, vec![Err(ParseError::BadOption)]);
+}

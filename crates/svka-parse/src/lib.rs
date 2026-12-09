@@ -1,3 +1,4 @@
+mod capture;
 mod cursor;
 mod dhcp;
 mod dns;
@@ -10,6 +11,9 @@ use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 
+pub use capture::{
+    CaptureReader, CapturedPacket, LinkType, MAX_CAPTURED_PACKET, MAX_INTERFACES, write_pcap,
+};
 pub use dhcp::{ClasslessRoute, Dhcpv4, Dhcpv6, parse_dhcpv4, parse_dhcpv6};
 pub use dns::{DnsMessage, DnsQuestion, DnsRecord, RecordData, parse_dns};
 pub use link::{

@@ -2,6 +2,7 @@ mod baseline;
 mod exposure;
 mod findings;
 mod flows;
+mod mitm;
 mod monitor;
 mod paths;
 mod render;
@@ -37,6 +38,7 @@ commands:
   monitor           stream changes to interfaces, routes, neighbors, and sockets as JSON Lines
   events FILE       check a recorded monitor stream and summarize what changed
   flows FILE        connections rebuilt from a recorded monitor stream, with owning process and name
+  mitm FILE [GW..]  ARP, DHCP, IPv6 router, and redirect manipulation indicators in a pcap or pcapng capture
   replay FILE       findings computed from a recorded snapshot instead of this computer
   baseline accept   record the current configuration as expected
   baseline status   show whether a baseline exists and what differs from it
@@ -46,11 +48,12 @@ options:
   --poll MS         how often monitor reads the socket tables, default 1000
   --baseline FILE   baseline location, default %LOCALAPPDATA%\\svka\\baseline.json";
 
-const COMMANDS: [&str; 23] = [
+const COMMANDS: [&str; 24] = [
     "daemon",
     "monitor",
     "events",
     "flows",
+    "mitm",
     "inspect",
     "path",
     "findings",
@@ -229,6 +232,9 @@ fn main() -> ExitCode {
     }
     if arguments.command == "daemon" {
         return service::command(&arguments.positional, arguments.json);
+    }
+    if arguments.command == "mitm" {
+        return mitm::command(&arguments.positional, arguments.json);
     }
     if arguments.command == "flows" {
         let Some(path) = arguments.positional.first() else {

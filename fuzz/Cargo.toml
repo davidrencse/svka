@@ -12,6 +12,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 serde_json = "1.0.157"
+svka-analyze = { path = "../crates/svka-analyze" }
 svka-collect-windows = { path = "../crates/svka-collect-windows" }
 svka-ipc = { path = "../crates/svka-ipc" }
 svka-model = { path = "../crates/svka-model" }
@@ -86,6 +87,13 @@ bench = false
 [[bin]]
 name = "ndp_message"
 path = "fuzz_targets/ndp_message.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "capture_file"
+path = "fuzz_targets/capture_file.rs"
 test = false
 doc = false
 bench = false
