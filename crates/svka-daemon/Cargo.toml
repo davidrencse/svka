@@ -17,6 +17,7 @@ svka-normalize.workspace = true
 svka-state.workspace = true
 svka-ipc.workspace = true
 svka-parse.workspace = true
+svka-capture.workspace = true
 svka-journal.workspace = true
 blake3.workspace = true
 getrandom.workspace = true

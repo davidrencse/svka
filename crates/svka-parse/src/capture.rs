@@ -19,7 +19,8 @@ pub enum LinkType {
 }
 
 impl LinkType {
-    fn from_code(code: u32) -> Self {
+    #[must_use]
+    pub fn from_code(code: u32) -> Self {
         match code {
             1 => Self::Ethernet,
             0 => Self::Null,

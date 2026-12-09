@@ -1,52 +1,38 @@
-use std::io::{BufWriter, Read, Write};
+use std::io::{BufWriter, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::process::ExitCode;
 use std::time::Duration;
 
-use svka_parse::{Network, parse_ethernet};
-
-const MAX_FRAME: usize = 262_144;
-
-fn kind(network: &Network) -> &'static str {
-    match network {
-        Network::Arp(_) => "arp",
-        Network::Ipv4 { .. } => "ipv4",
-        Network::Ipv6 { .. } => "ipv6",
-        Network::Other { .. } => "other",
-    }
-}
+use serde_json::json;
+use svka_capture::stream::StreamReader;
+use svka_parse::LinkType;
 
 fn serve() -> ExitCode {
-    let mut input = std::io::stdin().lock();
+    let mut input = StreamReader::new(std::io::stdin().lock());
     let mut output = BufWriter::new(std::io::stdout().lock());
     let mut frames = 0u64;
-    let mut buffer = vec![0u8; MAX_FRAME];
     loop {
-        let mut length = [0u8; 4];
-        if input.read_exact(&mut length).is_err() {
-            break;
-        }
-        let length = usize::try_from(u32::from_le_bytes(length)).unwrap_or(usize::MAX);
-        if length == 0 {
-            break;
-        }
-        if length > MAX_FRAME {
-            let _ = writeln!(output, "error frame of {length} bytes is too large");
-            return ExitCode::from(65);
-        }
-        if input.read_exact(&mut buffer[..length]).is_err() {
-            break;
-        }
+        let packet = match input.next_packet() {
+            Ok(Some(packet)) => packet,
+            Ok(None) => break,
+            Err(error) => {
+                let _ = writeln!(output, "{}", json!({"stream_error": error.to_string()}));
+                let _ = output.flush();
+                return ExitCode::from(65);
+            }
+        };
         frames += 1;
-        let line = match parse_ethernet(&buffer[..length]) {
-            Ok(frame) => format!("ok {}", kind(&frame.network)),
-            Err(error) => format!("err {error:?}"),
+        let line = match LinkType::from_code(packet.link_type).parse(&packet.data) {
+            Ok(frame) => json!({"timestamp_ns": packet.timestamp_ns, "frame": frame}),
+            Err(error) => {
+                json!({"timestamp_ns": packet.timestamp_ns, "error": format!("{error:?}")})
+            }
         };
         if writeln!(output, "{line}").is_err() {
             return ExitCode::from(74);
         }
     }
-    let _ = writeln!(output, "done {frames}");
+    let _ = writeln!(output, "{}", json!({"done": frames}));
     let _ = output.flush();
     ExitCode::SUCCESS
 }

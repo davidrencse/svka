@@ -897,6 +897,7 @@ dependencies = [
  "serde_json",
  "sha1",
  "svka-analyze",
+ "svka-capture",
  "svka-collect-windows",
  "svka-ipc",
  "svka-journal",

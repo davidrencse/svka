@@ -7,6 +7,8 @@ use std::process::{Command, Stdio};
 use std::time::Instant;
 
 use serde_json::{Value, json};
+use svka_capture::stream::{StreamPacket, write_header, write_packet};
+use svka_daemon::worker::{ParserWorker, WorkerLine};
 use svka_daemon::{appcontainer_sid, delete_appcontainer, spawn_sandboxed};
 use svka_parse::parse_ethernet;
 
@@ -56,17 +58,26 @@ fn frames() -> Vec<Vec<u8>> {
         .collect()
 }
 
-fn feed(
-    mut stdin: impl Write + Send + 'static,
-    frames: Vec<Vec<u8>>,
-) -> std::thread::JoinHandle<()> {
+fn packets(frames: &[Vec<u8>]) -> Vec<StreamPacket> {
+    frames
+        .iter()
+        .enumerate()
+        .map(|(index, frame)| StreamPacket {
+            timestamp_ns: u64::try_from(index).expect("index"),
+            link_type: 1,
+            data: frame.clone(),
+        })
+        .collect()
+}
+
+fn feed(mut stdin: impl Write + Send + 'static, frames: &[Vec<u8>]) -> std::thread::JoinHandle<()> {
+    let packets = packets(frames);
     std::thread::spawn(move || {
         let mut buffer = Vec::new();
-        for frame in &frames {
-            buffer.extend_from_slice(&u32::try_from(frame.len()).expect("length").to_le_bytes());
-            buffer.extend_from_slice(frame);
+        write_header(&mut buffer).expect("header");
+        for packet in &packets {
+            write_packet(&mut buffer, packet).expect("packet");
         }
-        buffer.extend_from_slice(&0u32.to_le_bytes());
         stdin.write_all(&buffer).expect("write frames");
     })
 }
@@ -119,6 +130,59 @@ fn run_probe(worker_text: &str, secret: &Path, private: &Path) -> (Value, u32) {
     (probed, probe_code)
 }
 
+fn run_worker(worker_text: &str, frames: &[Vec<u8>]) -> (Vec<WorkerLine>, Result<u32, String>) {
+    let mut worker_process = ParserWorker::start(CONTAINER, worker_text).expect("start worker");
+    let mut sandbox_lines = Vec::new();
+    for packet in packets(frames) {
+        let mut pending = Some(packet);
+        while let Some(packet) = pending.take() {
+            if !worker_process.try_send(packet.clone()) {
+                pending = Some(packet);
+                sandbox_lines.extend(worker_process.poll());
+                std::thread::yield_now();
+            }
+        }
+    }
+    let (rest, serve_code) = worker_process.finish();
+    sandbox_lines.extend(rest);
+    (sandbox_lines, serve_code)
+}
+
+fn check_frames(
+    frames: &[Vec<u8>],
+    sandbox_lines: &[WorkerLine],
+    plain_lines: &[String],
+    in_process: &[String],
+    report: &Value,
+) {
+    let sandbox_frames = sandbox_lines
+        .iter()
+        .filter(|line| matches!(line, WorkerLine::Frame { .. }))
+        .count();
+    let plain_frames = plain_lines
+        .iter()
+        .filter(|line| line.contains("\"frame\""))
+        .count();
+    let in_process_frames = in_process
+        .iter()
+        .filter(|line| line.starts_with("ok"))
+        .count();
+    assert_eq!(sandbox_frames, plain_frames, "{report}");
+    assert_eq!(sandbox_frames, in_process_frames, "{report}");
+    let expected: Vec<_> = frames
+        .iter()
+        .filter_map(|frame| parse_ethernet(frame).ok())
+        .collect();
+    let returned: Vec<_> = sandbox_lines
+        .iter()
+        .filter_map(|line| match line {
+            WorkerLine::Frame { frame, .. } => Some((**frame).clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(returned, expected, "{report}");
+}
+
 #[test]
 fn parser_worker_in_an_appcontainer_on_ci_runners() {
     if !on_ci() {
@@ -160,20 +224,16 @@ fn parser_worker_in_an_appcontainer_on_ci_runners() {
         .stdout(Stdio::piped())
         .spawn()
         .expect("plain worker");
-    let writer = feed(plain.stdin.take().expect("stdin"), frames.clone());
+    let writer = feed(plain.stdin.take().expect("stdin"), &frames);
     let plain_lines = collect(plain.stdout.take().expect("stdout"));
     writer.join().expect("writer");
     assert!(plain.wait().expect("plain exit").success());
     let plain_rate = rate(frames.len(), started);
 
     let started = Instant::now();
-    let mut sandboxed = spawn_sandboxed(CONTAINER, &worker_text, &["serve"]).expect("spawn serve");
-    let writer = feed(sandboxed.stdin.take().expect("stdin"), frames.clone());
-    let sandbox_lines = collect(sandboxed.stdout.try_clone().expect("stdout"));
-    writer.join().expect("writer");
-    let serve_code = sandboxed.wait().expect("serve exit");
+    let (sandbox_lines, serve_code) = run_worker(&worker_text, &frames);
+    let serve_code = serve_code.expect("serve exit");
     let sandbox_rate = rate(frames.len(), started);
-    drop(sandboxed);
     let removed = delete_appcontainer(CONTAINER).is_ok();
     let _ = std::fs::remove_dir_all(&root);
 
@@ -186,7 +246,7 @@ fn parser_worker_in_an_appcontainer_on_ci_runners() {
         "child_process_frames_per_second": plain_rate,
         "appcontainer_frames_per_second": sandbox_rate,
         "serve_exit": serve_code,
-        "sandbox_last_line": sandbox_lines.last(),
+        "sandbox_last_line": format!("{:?}", sandbox_lines.last()),
         "profile_removed": removed,
     });
     std::fs::write(
@@ -205,16 +265,42 @@ fn parser_worker_in_an_appcontainer_on_ci_runners() {
     }
     assert_eq!(serve_code, 0, "{report}");
     assert_eq!(sandbox_lines.len(), frames.len() + 1, "{report}");
-    assert_eq!(sandbox_lines, plain_lines, "{report}");
     assert_eq!(
-        in_process
-            .iter()
-            .filter(|line| line.starts_with("ok"))
-            .count(),
-        sandbox_lines
-            .iter()
-            .filter(|line| line.starts_with("ok"))
-            .count()
+        sandbox_lines.last(),
+        Some(&WorkerLine::Done(
+            u64::try_from(frames.len()).expect("count")
+        ))
     );
+    check_frames(&frames, &sandbox_lines, &plain_lines, &in_process, &report);
     assert!(removed, "{report}");
+}
+
+#[test]
+fn parsed_frames_survive_the_worker_line_encoding() {
+    for frame in frames().iter().take(3) {
+        let parsed = parse_ethernet(frame).expect("parse");
+        let line = json!({"timestamp_ns": 7, "frame": parsed}).to_string();
+        assert_eq!(
+            svka_daemon::worker::decode(&line),
+            WorkerLine::Frame {
+                timestamp_ns: 7,
+                frame: Box::new(parsed)
+            }
+        );
+    }
+    assert_eq!(
+        svka_daemon::worker::decode(r#"{"done":3}"#),
+        WorkerLine::Done(3)
+    );
+    assert!(matches!(
+        svka_daemon::worker::decode("not json"),
+        WorkerLine::Failed(_)
+    ));
+    assert!(matches!(
+        svka_daemon::worker::decode(r#"{"timestamp_ns":1,"error":"Truncated"}"#),
+        WorkerLine::Unparsed {
+            timestamp_ns: 1,
+            ..
+        }
+    ));
 }

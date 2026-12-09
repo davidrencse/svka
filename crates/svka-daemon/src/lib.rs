@@ -18,6 +18,9 @@ mod ffi_sandbox;
 pub use ffi_sandbox::{Sandboxed, appcontainer_sid, delete_appcontainer, spawn_sandboxed};
 
 #[cfg(windows)]
+pub mod worker;
+
+#[cfg(windows)]
 pub use ffi_service::{
     Body, InstallSpec, ServiceError, add_to_performance_log_users, install,
     remove_from_performance_log_users, run_as_service, secure_directory, uninstall,
