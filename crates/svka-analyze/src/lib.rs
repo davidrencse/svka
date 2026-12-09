@@ -6,6 +6,7 @@ pub mod mitm;
 pub mod ndp;
 pub mod path;
 pub mod proxy;
+pub mod roots;
 pub mod route;
 pub mod surface;
 pub mod tables;

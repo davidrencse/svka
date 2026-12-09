@@ -1,6 +1,7 @@
 mod changes;
 mod config;
 mod etw_decode;
+mod trust;
 mod types;
 mod wfp;
 
@@ -23,6 +24,27 @@ mod ffi_watch;
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod ffi_etw;
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+mod ffi_trust;
+
+pub use trust::{ANCHOR_STORES, MAX_ANCHORS, TrustAnchor, TrustInventory, filetime_to_unix};
+
+#[cfg(windows)]
+#[must_use]
+pub fn trust_inventory() -> TrustInventory {
+    ffi_trust::inventory()
+}
+
+#[cfg(not(windows))]
+#[must_use]
+pub fn trust_inventory() -> TrustInventory {
+    TrustInventory {
+        errors: vec!["trust store enumeration is implemented for Windows only".to_owned()],
+        ..TrustInventory::default()
+    }
+}
 
 pub use changes::{
     ChangeKind, FoldError, IndexedRows, RowChange, Table, TableState, baseline, diff, index_rows,

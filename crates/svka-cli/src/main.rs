@@ -7,6 +7,7 @@ mod monitor;
 mod paths;
 mod render;
 mod report;
+mod roots;
 mod service;
 
 use std::path::{Path, PathBuf};
@@ -39,6 +40,7 @@ commands:
   events FILE       check a recorded monitor stream and summarize what changed
   flows FILE        connections rebuilt from a recorded monitor stream, with owning process and name
   mitm FILE [GW..]  ARP, DHCP, IPv6 router, and redirect manipulation indicators in a pcap or pcapng capture
+  roots [PREVIOUS]  trust anchors in the Windows root stores checked against the Microsoft root list and an earlier roots --json output
   replay FILE       findings computed from a recorded snapshot instead of this computer
   baseline accept   record the current configuration as expected
   baseline status   show whether a baseline exists and what differs from it
@@ -48,12 +50,13 @@ options:
   --poll MS         how often monitor reads the socket tables, default 1000
   --baseline FILE   baseline location, default %LOCALAPPDATA%\\svka\\baseline.json";
 
-const COMMANDS: [&str; 24] = [
+const COMMANDS: [&str; 25] = [
     "daemon",
     "monitor",
     "events",
     "flows",
     "mitm",
+    "roots",
     "inspect",
     "path",
     "findings",
@@ -232,6 +235,9 @@ fn main() -> ExitCode {
     }
     if arguments.command == "daemon" {
         return service::command(&arguments.positional, arguments.json);
+    }
+    if arguments.command == "roots" {
+        return roots::command(&arguments.positional, arguments.json);
     }
     if arguments.command == "mitm" {
         return mitm::command(&arguments.positional, arguments.json);
