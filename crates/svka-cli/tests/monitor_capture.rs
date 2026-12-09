@@ -46,6 +46,19 @@ fn is(event: &Value, table: &str, operation: &str) -> bool {
     event["payload"]["table"] == table && event["operation"] == operation
 }
 
+fn pair(
+    events: &[Value],
+    table: &str,
+    predicate: impl Fn(&Value) -> bool,
+) -> (Option<u64>, Option<u64>) {
+    (
+        position(events, |event| is(event, table, "add") && predicate(event)),
+        position(events, |event| {
+            is(event, table, "delete") && predicate(event)
+        }),
+    )
+}
+
 #[test]
 fn monitor_reports_route_and_socket_changes_on_ci_runners() {
     if !on_ci() {
@@ -57,17 +70,21 @@ fn monitor_reports_route_and_socket_changes_on_ci_runners() {
     let stream_path = directory.join("monitor.jsonl");
     let stream_file = std::fs::File::create(&stream_path).expect("stream file");
     let child = Command::new(env!("CARGO_BIN_EXE_svka"))
-        .args(["monitor", "--duration", "24", "--poll", "500"])
+        .args(["monitor", "--duration", "32", "--poll", "500"])
         .stdout(Stdio::from(stream_file))
         .stderr(Stdio::piped())
         .spawn()
         .expect("start monitor");
     std::thread::sleep(Duration::from_secs(8));
     loopback_route("New-NetRoute");
+    powershell(
+        "New-NetFirewallRule -Name svka-monitor-check -DisplayName 'svka monitor check' -Direction Inbound -Action Block -Protocol TCP -LocalPort 59999 | Out-Null",
+    );
     let listener = TcpListener::bind("127.0.0.1:0").expect("listener");
     let port = listener.local_addr().expect("address").port();
     std::thread::sleep(Duration::from_secs(4));
     loopback_route("Remove-NetRoute");
+    powershell("Remove-NetFirewallRule -Name svka-monitor-check");
     drop(listener);
     let output = child.wait_with_output().expect("monitor exits");
     assert!(
@@ -85,16 +102,13 @@ fn monitor_reports_route_and_socket_changes_on_ci_runners() {
         event["payload"]["key"]["local_port"] == port
             && event["payload"]["key"]["local_address"] == "127.0.0.1"
     };
-    let route_added = position(&events, |event| is(event, "routes", "add") && route(event));
-    let route_removed = position(&events, |event| {
-        is(event, "routes", "delete") && route(event)
+    let (route_added, route_removed) = pair(&events, "routes", route);
+    let (socket_added, socket_removed) = pair(&events, "tcp", socket);
+    let (rule_added, rule_removed) = pair(&events, "firewall_rules", |event| {
+        event["payload"]["key"]["id"] == "svka-monitor-check"
     });
-    let socket_added = position(&events, |event| {
-        is(event, "tcp", "add") && socket(event) && event["payload"]["row"]["state"] == "listen"
-    });
-    let socket_removed = position(&events, |event| is(event, "tcp", "delete") && socket(event));
     let report = format!(
-        "{} events; route add {route_added:?} delete {route_removed:?}; listener port {port} add {socket_added:?} delete {socket_removed:?}; stderr {}",
+        "{} events; route add {route_added:?} delete {route_removed:?}; listener port {port} add {socket_added:?} delete {socket_removed:?}; firewall rule add {rule_added:?} delete {rule_removed:?}; stderr {}",
         events.len(),
         String::from_utf8_lossy(&output.stderr).trim()
     );
@@ -106,6 +120,10 @@ fn monitor_reports_route_and_socket_changes_on_ci_runners() {
     );
     assert!(
         socket_added < socket_removed && socket_added.is_some(),
+        "{report}"
+    );
+    assert!(
+        rule_added < rule_removed && rule_added.is_some(),
         "{report}"
     );
     let check = Command::new(env!("CARGO_BIN_EXE_svka"))

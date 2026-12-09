@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::config::{Configuration, HostsFile};
 use crate::types::HostSnapshot;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -14,16 +15,37 @@ pub enum Table {
     Neighbors,
     Tcp,
     Udp,
+    FirewallRules,
+    FirewallProfiles,
+    InterfaceProfiles,
+    Resolver,
+    Proxy,
+    Hosts,
 }
 
 impl Table {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 12] = [
         Self::Adapters,
         Self::Routes,
         Self::InterfaceMetrics,
         Self::Neighbors,
         Self::Tcp,
         Self::Udp,
+        Self::FirewallRules,
+        Self::FirewallProfiles,
+        Self::InterfaceProfiles,
+        Self::Resolver,
+        Self::Proxy,
+        Self::Hosts,
+    ];
+
+    pub const CONFIGURATION: [Self; 6] = [
+        Self::FirewallRules,
+        Self::FirewallProfiles,
+        Self::InterfaceProfiles,
+        Self::Resolver,
+        Self::Proxy,
+        Self::Hosts,
     ];
 
     #[must_use]
@@ -49,6 +71,11 @@ impl Table {
                 "local_scope_id",
                 "pid",
             ],
+            Self::FirewallRules => &["store", "id"],
+            Self::FirewallProfiles => &["profile"],
+            Self::InterfaceProfiles => &["adapter_id"],
+            Self::Resolver | Self::Proxy => &[],
+            Self::Hosts => &["address", "names"],
         }
     }
 
@@ -61,6 +88,12 @@ impl Table {
             Self::Neighbors => "neighbors",
             Self::Tcp => "tcp",
             Self::Udp => "udp",
+            Self::FirewallRules => "firewall_rules",
+            Self::FirewallProfiles => "firewall_profiles",
+            Self::InterfaceProfiles => "interface_profiles",
+            Self::Resolver => "resolver",
+            Self::Proxy => "proxy",
+            Self::Hosts => "hosts",
         }
     }
 }
@@ -248,13 +281,41 @@ impl TableState {
     }
 }
 
+fn values<T: Serialize>(rows: &[T]) -> Vec<Value> {
+    rows.iter()
+        .filter_map(|row| serde_json::to_value(row).ok())
+        .collect()
+}
+
+#[must_use]
+pub fn hosts_rows(hosts: &HostsFile) -> Vec<Value> {
+    hosts
+        .entries
+        .iter()
+        .map(|entry| serde_json::json!({"address": entry.address, "names": entry.names}))
+        .collect()
+}
+
+#[must_use]
+pub fn configuration_rows(configuration: &Configuration, table: Table) -> Vec<Value> {
+    match table {
+        Table::FirewallRules => values(&configuration.firewall.rules),
+        Table::FirewallProfiles => values(&configuration.firewall.profiles),
+        Table::InterfaceProfiles => values(&configuration.firewall.interface_profiles),
+        Table::Resolver => values(core::slice::from_ref(&configuration.resolver)),
+        Table::Proxy => values(core::slice::from_ref(&configuration.proxy)),
+        Table::Hosts => hosts_rows(&configuration.hosts),
+        Table::Adapters
+        | Table::Routes
+        | Table::InterfaceMetrics
+        | Table::Neighbors
+        | Table::Tcp
+        | Table::Udp => Vec::new(),
+    }
+}
+
 #[must_use]
 pub fn snapshot_rows(snapshot: &HostSnapshot, table: Table) -> Vec<Value> {
-    fn values<T: Serialize>(rows: &[T]) -> Vec<Value> {
-        rows.iter()
-            .filter_map(|row| serde_json::to_value(row).ok())
-            .collect()
-    }
     match table {
         Table::Adapters => values(&snapshot.adapters),
         Table::Routes => values(&snapshot.routes),
@@ -262,6 +323,12 @@ pub fn snapshot_rows(snapshot: &HostSnapshot, table: Table) -> Vec<Value> {
         Table::Neighbors => values(&snapshot.neighbors),
         Table::Tcp => values(&snapshot.tcp),
         Table::Udp => values(&snapshot.udp),
+        Table::FirewallRules
+        | Table::FirewallProfiles
+        | Table::InterfaceProfiles
+        | Table::Resolver
+        | Table::Proxy
+        | Table::Hosts => configuration_rows(&snapshot.configuration, table),
     }
 }
 

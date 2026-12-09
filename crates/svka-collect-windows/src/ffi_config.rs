@@ -216,7 +216,7 @@ fn resolve_names(rules: &mut [FirewallRule], errors: &mut Vec<String>) {
     }
 }
 
-fn firewall() -> FirewallState {
+pub fn firewall() -> FirewallState {
     let _apartment = ComApartment::enter();
     let mut state = FirewallState::default();
     let policy: INetFwPolicy2 =
@@ -504,7 +504,7 @@ fn doh_known_servers() -> Vec<DohKnownServer> {
         .collect()
 }
 
-fn resolver() -> ResolverConfig {
+pub fn resolver() -> ResolverConfig {
     let mut nrpt = nrpt_rules(NRPT_POLICY, NrptSource::GroupPolicy);
     nrpt.extend(nrpt_rules(NRPT_LOCAL, NrptSource::Local));
     ResolverConfig {
@@ -525,7 +525,7 @@ fn take_global_string(pointer: PWSTR) -> String {
     value
 }
 
-fn proxy() -> ProxyConfig {
+pub fn proxy() -> ProxyConfig {
     let mut config = ProxyConfig::default();
     let mut machine = WINHTTP_PROXY_INFO::default();
     match unsafe { WinHttpGetDefaultProxyConfiguration(&raw mut machine) } {
@@ -551,7 +551,7 @@ fn proxy() -> ProxyConfig {
     config
 }
 
-fn hosts() -> HostsFile {
+pub fn hosts() -> HostsFile {
     let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_owned());
     let path = format!("{root}\\System32\\drivers\\etc\\hosts");
     match std::fs::read(&path) {

@@ -133,6 +133,7 @@ fn watch(
         };
         if watcher.is_none() || last_reconcile.elapsed() >= RECONCILE {
             due.extend([Table::Adapters, Table::Routes, Table::InterfaceMetrics]);
+            due.extend(Table::CONFIGURATION);
             last_reconcile = Instant::now();
         }
         if last_sockets.elapsed() >= options.socket_poll {
@@ -140,7 +141,7 @@ fn watch(
             last_sockets = Instant::now();
         }
         if last_neighbors.elapsed() >= NEIGHBOR_POLL {
-            due.insert(Table::Neighbors);
+            due.extend([Table::Neighbors, Table::Hosts]);
             last_neighbors = Instant::now();
         }
         for table in due {

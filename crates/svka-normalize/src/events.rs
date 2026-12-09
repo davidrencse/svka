@@ -34,6 +34,11 @@ pub const fn event_kind(table: Table) -> EventKind {
         Table::Routes => EventKind::Route,
         Table::Neighbors => EventKind::Neighbor,
         Table::Tcp | Table::Udp => EventKind::Socket,
+        Table::FirewallRules | Table::FirewallProfiles | Table::InterfaceProfiles => {
+            EventKind::FirewallRuleset
+        }
+        Table::Resolver | Table::Hosts => EventKind::ResolverConfig,
+        Table::Proxy => EventKind::ProxyConfig,
     }
 }
 

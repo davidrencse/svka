@@ -1066,6 +1066,7 @@ pub fn snapshot() -> HostSnapshot {
 }
 
 pub fn read_table(table: crate::changes::Table) -> (Vec<serde_json::Value>, Vec<TableFailure>) {
+    use crate::changes::Table;
     fn values<T: serde::Serialize>(rows: &[T]) -> Vec<serde_json::Value> {
         rows.iter()
             .filter_map(|row| serde_json::to_value(row).ok())
@@ -1073,6 +1074,36 @@ pub fn read_table(table: crate::changes::Table) -> (Vec<serde_json::Value>, Vec<
     }
     let mut failures = Vec::new();
     let rows = match table {
+        Table::FirewallRules | Table::FirewallProfiles | Table::InterfaceProfiles => {
+            let state = crate::ffi_config::firewall();
+            if let Some(error) = state
+                .errors
+                .iter()
+                .find(|error| error.starts_with("policy:"))
+            {
+                failures.push(TableFailure {
+                    table: format!("firewall {error}"),
+                    error_code: 0,
+                });
+            }
+            let configuration = crate::config::Configuration {
+                firewall: state,
+                ..crate::config::Configuration::default()
+            };
+            crate::changes::configuration_rows(&configuration, table)
+        }
+        Table::Resolver => values(&[crate::ffi_config::resolver()]),
+        Table::Proxy => values(&[crate::ffi_config::proxy()]),
+        Table::Hosts => {
+            let hosts = crate::ffi_config::hosts();
+            if let Some(error) = &hosts.error {
+                failures.push(TableFailure {
+                    table: format!("hosts: {error}"),
+                    error_code: 0,
+                });
+            }
+            crate::changes::hosts_rows(&hosts)
+        }
         crate::changes::Table::Adapters => values(&collect_adapters(&mut failures)),
         crate::changes::Table::Routes => values(&collect_routes(&mut failures)),
         crate::changes::Table::InterfaceMetrics => {
