@@ -8,7 +8,7 @@ mod windows_main {
     use std::sync::atomic::AtomicBool;
     use std::time::Duration;
 
-    use svka_daemon::collector::{CollectorConfig, run};
+    use svka_daemon::collector::{CollectorConfig, capture_helper, run};
     use svka_daemon::{
         Arguments, COLLECTOR_ACCOUNT, DAEMON_ACCOUNT, InstallSpec, add_to_performance_log_users,
         install, remove_from_performance_log_users, run_as_service, uninstall,
@@ -23,6 +23,7 @@ mod windows_main {
             peers: PeerCheck::Service(DAEMON_SERVICE.to_owned()),
             client_sids: vec![daemon_sid],
             duration: None,
+            capture: capture_helper(),
         };
         run(&config, stop)
     }
@@ -40,6 +41,7 @@ mod windows_main {
                     peers: PeerCheck::Sids(arguments.sids.clone()),
                     client_sids: arguments.sids.clone(),
                     duration: arguments.seconds.map(Duration::from_secs),
+                    capture: capture_helper(),
                 };
                 run(&config, &Arc::new(AtomicBool::new(false)))
             }
@@ -57,7 +59,7 @@ mod windows_main {
                 install(&InstallSpec {
                     name: COLLECTOR_SERVICE,
                     display_name: "svka collector",
-                    description: "Collects network state, connection, DNS, and process events for svkad. Holds collection rights only and parses no packet contents.",
+                    description: "Collects network state, connection, DNS, and process events for svkad. Holds collection rights only, relays captured packets from svka-capture.exe when Npcap is installed, and parses no packet contents.",
                     binary: &binary,
                     account,
                     restricted_sid: false,

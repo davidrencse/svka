@@ -78,6 +78,8 @@ pub struct Sandboxed {
     pub container_sid: String,
 }
 
+unsafe impl Send for Sandboxed {}
+
 impl Sandboxed {
     pub fn wait(&mut self) -> Result<u32, ServiceError> {
         self.stdin = None;

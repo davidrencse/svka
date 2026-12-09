@@ -11,6 +11,7 @@ use svka_ipc::{
 
 use crate::record::FindingJournal;
 use crate::state::DaemonState;
+use crate::worker::{FrameParser, ParserWorker, WORKER_CONTAINER};
 use crate::{BACKOFF_START, next_backoff};
 
 pub const MAX_CLIENTS: usize = 8;
@@ -19,6 +20,15 @@ pub struct DaemonConfig {
     pub collector: PeerCheck,
     pub duration: Option<Duration>,
     pub journal: Option<(PathBuf, Option<u32>)>,
+    pub parser: Option<PathBuf>,
+}
+
+#[must_use]
+pub fn parser_helper() -> Option<PathBuf> {
+    std::env::current_exe().ok().and_then(|path| {
+        path.parent()
+            .map(|directory| directory.join("svka-parsed.exe"))
+    })
 }
 
 #[must_use]
@@ -45,6 +55,9 @@ fn follow(stream: &mut PipeStream, state: &Mutex<DaemonState>) -> String {
             Ok(Message::Batch { events }) => with_state(state, |current| current.batch(&events)),
             Ok(Message::Health(health)) => {
                 with_state(state, |current| current.collector_health(health));
+            }
+            Ok(Message::Packets { interface, packets }) => {
+                with_state(state, |current| current.packets(interface, packets));
             }
             Ok(Message::Goodbye { reason }) => return reason,
             Ok(_) => {
@@ -114,6 +127,13 @@ pub fn run(config: &DaemonConfig, stop: &Arc<AtomicBool>) -> Result<(), String> 
             Ok(journal) => initial.attach_journal(journal),
             Err(reason) => initial.journal_failed(reason),
         }
+    }
+    if let Some(executable) = &config.parser {
+        let executable = executable.to_string_lossy().into_owned();
+        initial.set_parser(Box::new(move || {
+            ParserWorker::start(WORKER_CONTAINER, &executable)
+                .map(|worker| Box::new(worker) as Box<dyn FrameParser>)
+        }));
     }
     let state = Arc::new(Mutex::new(initial));
     let reader_state = Arc::clone(&state);

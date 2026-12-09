@@ -79,7 +79,24 @@ fn frames_round_trip_every_message_kind() {
                 source: "event_trace".to_owned(),
                 reason: "needs elevation".to_owned(),
             }],
+            packets_relayed: 9,
+            packets_dropped: 1,
         }),
+        Message::Packets {
+            interface: 7,
+            packets: vec![
+                svka_ipc::Packet {
+                    at_ms: 5,
+                    link_type: 1,
+                    data: vec![0, 0x7f, 0x80, 0xff],
+                },
+                svka_ipc::Packet {
+                    at_ms: 6,
+                    link_type: 1,
+                    data: Vec::new(),
+                },
+            ],
+        },
         Message::Goodbye {
             reason: "stopping".to_owned(),
         },
@@ -212,4 +229,48 @@ fn batches_stay_under_the_frame_limit_and_keep_order() {
         sequences.extend(events.iter().map(|event| event.sequence));
     }
     assert_eq!(sequences, (0..3000).collect::<Vec<_>>());
+}
+
+#[test]
+fn packet_bytes_reject_bad_hex_and_batches_stay_under_the_frame_cap() {
+    for data in ["\"0g\"", "\"abc\"", "\"AB\""] {
+        let text = format!(
+            r#"{{"type":"packets","interface":1,"packets":[{{"at_ms":1,"link_type":1,"data":{data}}}]}}"#
+        );
+        assert!(serde_json::from_str::<Message>(&text).is_err(), "{data}");
+    }
+    let mut batcher = svka_ipc::PacketBatcher::default();
+    let mut largest = 0;
+    for index in 0..2_000u64 {
+        let size = if index % 7 == 0 {
+            svka_ipc::MAX_PACKET_BYTES
+        } else {
+            1_514
+        };
+        let packet = svka_ipc::Packet {
+            at_ms: index,
+            link_type: 1,
+            data: vec![0xab; size],
+        };
+        if let Some(batch) = batcher.push(packet) {
+            let mut wire = Vec::new();
+            svka_ipc::write_frame(
+                &mut wire,
+                &Message::Packets {
+                    interface: 1,
+                    packets: batch,
+                },
+            )
+            .expect("fits");
+            largest = largest.max(wire.len());
+        }
+    }
+    assert!(largest > svka_ipc::PACKET_BATCH_BYTES);
+    assert!(largest <= svka_ipc::MAX_FRAME + 4);
+    let oversized = svka_ipc::Packet {
+        at_ms: 0,
+        link_type: 1,
+        data: vec![0; svka_ipc::MAX_PACKET_BYTES + 1],
+    };
+    assert!(batcher.push(oversized).is_none());
 }

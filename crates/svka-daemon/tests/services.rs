@@ -82,6 +82,9 @@ fn install_services(capture: &Path) -> (Installed, String) {
         collector: install_copy(&directory, env!("CARGO_BIN_EXE_svka-collectord")),
         daemon: install_copy(&directory, env!("CARGO_BIN_EXE_svkad")),
     };
+    install_copy(&directory, env!("CARGO_BIN_EXE_svka-parsed"));
+    let helper = Path::new(env!("CARGO_BIN_EXE_svkad")).with_file_name("svka-capture.exe");
+    install_copy(&directory, &helper.to_string_lossy());
     let _ = run(&installed.daemon, &["uninstall"]);
     let _ = run(&installed.collector, &["uninstall"]);
     let (ok, text) = run(&installed.collector, &["install", "--demand"]);
@@ -307,6 +310,36 @@ fn full_visibility(installed: &Installed, capture: &Path) -> Value {
     elevated
 }
 
+fn packet_capture_check(installed: &Installed) -> Value {
+    let capture_reported = wait_for(
+        "the collector reporting packet capture",
+        Duration::from_secs(30),
+        |value| {
+            value["health"]["collector"]["limitations"]
+                .as_array()
+                .is_some_and(|list| list.iter().any(|item| item["source"] == "packet_capture"))
+                || value["health"]["collector"]["packets_relayed"]
+                    .as_u64()
+                    .unwrap_or(0)
+                    > 0
+        },
+    );
+    let parser_acl = Command::new("icacls")
+        .arg(installed.daemon.parent().expect("install directory"))
+        .output()
+        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+        .unwrap_or_default();
+    let parser_sid =
+        svka_daemon::appcontainer_sid(svka_daemon::worker::WORKER_CONTAINER).expect("parser sid");
+    json!({
+        "limitations": capture_reported["health"]["collector"]["limitations"],
+        "relayed": capture_reported["health"]["collector"]["packets_relayed"],
+        "dropped": capture_reported["health"]["collector"]["packets_dropped"],
+        "daemon": capture_reported["packets"],
+        "parser_sid_granted": parser_acl.contains(&parser_sid),
+    })
+}
+
 #[test]
 fn services_install_stream_recover_and_refuse_other_clients_on_ci_runners() {
     if !on_ci() {
@@ -324,7 +357,7 @@ fn services_install_stream_recover_and_refuse_other_clients_on_ci_runners() {
                 && value["health"]["events_received"].as_u64().unwrap_or(0) > 0
         },
     );
-    std::thread::sleep(Duration::from_secs(5));
+    let packet_capture = packet_capture_check(&installed);
     let journal_acl = Command::new("icacls")
         .arg(journal_directory())
         .output()
@@ -369,6 +402,7 @@ fn services_install_stream_recover_and_refuse_other_clients_on_ci_runners() {
         "recovered": recovered,
         "journal_acl": journal_acl,
         "journal_secret_written": secret_written,
+        "packet_capture": packet_capture,
     });
     std::fs::write(
         capture.join("services-check.json"),
@@ -380,6 +414,8 @@ fn services_install_stream_recover_and_refuse_other_clients_on_ci_runners() {
     assert_eq!(running["journal"]["write_failures"], 0, "{report}");
     assert!(secret_written, "{report}");
     assert!(journal_acl.contains("svkad"), "{report}");
+    assert!(packet_capture["daemon"].is_object(), "{report}");
+    assert_eq!(packet_capture["parser_sid_granted"], true, "{report}");
     let route_rows = tables["tables"]["routes"]["rows"].as_u64().unwrap_or(0);
     assert!(route_rows > 0, "{report}");
     assert_eq!(

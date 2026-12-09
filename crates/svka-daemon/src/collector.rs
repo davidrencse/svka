@@ -1,21 +1,43 @@
 use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{RecvTimeoutError, sync_channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use svka_collect_windows::EventTrace;
+use svka_collect_windows::{Adapter, EventTrace, Table};
 use svka_ipc::{
-    COLLECTOR_PIPE, CollectorHealth, LimitationReport, PeerCheck, PipeListener, PipeStream, Role,
-    current_user_sid, handshake, write_frame,
+    COLLECTOR_PIPE, CollectorHealth, LimitationReport, Message, PeerCheck, PipeListener,
+    PipeStream, Role, current_user_sid, handshake, write_frame,
 };
 use svka_normalize::live::{self, LiveOptions};
 
+use crate::relay::{self, PACKET_QUEUE};
 use crate::sink::{QUEUE_FRAMES, channel};
 
 pub struct CollectorConfig {
     pub peers: PeerCheck,
     pub client_sids: Vec<String>,
     pub duration: Option<Duration>,
+    pub capture: Option<PathBuf>,
+}
+
+fn adapters() -> Vec<Adapter> {
+    svka_collect_windows::read_table(Table::Adapters)
+        .map(|(rows, _)| {
+            rows.into_iter()
+                .filter_map(|row| serde_json::from_value(row).ok())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[must_use]
+pub fn capture_helper() -> Option<PathBuf> {
+    std::env::current_exe().ok().and_then(|path| {
+        path.parent()
+            .map(|directory| directory.join("svka-capture.exe"))
+    })
 }
 
 #[must_use]
@@ -34,19 +56,37 @@ fn serve(
     watcher: Option<&svka_collect_windows::ChangeWatcher>,
     trace: Option<&EventTrace>,
     duration: Option<Duration>,
+    capture: Option<&Path>,
 ) -> Result<(), String> {
     handshake(&mut stream, Role::Collector, Role::Daemon).map_err(|error| error.to_string())?;
     if let Ok(mut current) = health.lock() {
         current.connections = current.connections.saturating_add(1);
     }
     let (mut sink, receiver) = channel(QUEUE_FRAMES, Arc::clone(health));
+    let (packet_sender, packets) = sync_channel::<Message>(PACKET_QUEUE);
     let writer = std::thread::spawn(move || {
-        for message in receiver {
-            if write_frame(&mut stream, &message).is_err() {
-                return;
+        loop {
+            match receiver.recv_timeout(Duration::from_millis(100)) {
+                Ok(message) => {
+                    if write_frame(&mut stream, &message).is_err() {
+                        return;
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+            while let Ok(message) = packets.try_recv() {
+                if write_frame(&mut stream, &message).is_err() {
+                    return;
+                }
             }
         }
     });
+    let relay = capture.map(|helper| {
+        let adapters = adapters();
+        relay::start(helper, &adapters, &packet_sender, health)
+    });
+    drop(packet_sender);
     let options = LiveOptions {
         stop: Arc::clone(stop),
         duration,
@@ -57,6 +97,9 @@ fn serve(
         Ok(()) => "collector stopping".to_owned(),
         Err(reason) => reason.clone(),
     };
+    if let Some(relay) = relay {
+        relay.stop();
+    }
     sink.goodbye(reason);
     drop(sink);
     let _ = writer.join();
@@ -97,6 +140,7 @@ pub fn run(config: &CollectorConfig, stop: &Arc<AtomicBool>) -> Result<(), Strin
                     config
                         .duration
                         .map(|limit| limit.saturating_sub(started.elapsed())),
+                    config.capture.as_deref(),
                 ) {
                     eprintln!("collector connection ended: {reason}");
                 }

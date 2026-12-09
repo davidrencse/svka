@@ -17,6 +17,9 @@ pub use ffi_pipe::{
 pub const PROTOCOL_VERSION: u32 = 1;
 pub const BUILD_ID: &str = env!("CARGO_PKG_VERSION");
 pub const MAX_FRAME: usize = 1 << 20;
+pub const MAX_PACKET_BYTES: usize = 262_144;
+pub const PACKET_BATCH_BYTES: usize = 128 * 1024;
+pub const PACKET_BATCH_MAX: usize = 512;
 pub const BATCH_TARGET_BYTES: usize = 256 * 1024;
 pub const BATCH_MAX_EVENTS: usize = 1024;
 pub const COLLECTOR_PIPE: &str = r"\\.\pipe\svka-collector";
@@ -67,17 +70,117 @@ pub struct CollectorHealth {
     pub trace_events_discarded_while_disconnected: u64,
     pub connections: u64,
     pub limitations: Vec<LimitationReport>,
+    #[serde(default)]
+    pub packets_relayed: u64,
+    #[serde(default)]
+    pub packets_dropped: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Packet {
+    pub at_ms: u64,
+    pub link_type: u32,
+    #[serde(with = "hex_bytes")]
+    pub data: Vec<u8>,
+}
+
+mod hex_bytes {
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+
+    pub fn serialize<S: Serializer>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
+        let mut text = String::with_capacity(bytes.len() * 2);
+        for byte in bytes {
+            text.push(char::from(DIGITS[usize::from(byte >> 4)]));
+            text.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
+        }
+        serializer.serialize_str(&text)
+    }
+
+    fn nibble(digit: u8) -> Option<u8> {
+        match digit {
+            b'0'..=b'9' => Some(digit - b'0'),
+            b'a'..=b'f' => Some(digit - b'a' + 10),
+            _ => None,
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>, D::Error> {
+        let text = <std::borrow::Cow<'de, str>>::deserialize(deserializer)?;
+        let digits = text.as_bytes();
+        if digits.len() % 2 != 0 || digits.len() > super::MAX_PACKET_BYTES * 2 {
+            return Err(D::Error::custom(
+                "packet bytes must be an even length hex string of at most 256 KiB",
+            ));
+        }
+        digits
+            .chunks_exact(2)
+            .map(|pair| {
+                nibble(pair[0])
+                    .zip(nibble(pair[1]))
+                    .map(|(high, low)| high << 4 | low)
+                    .ok_or_else(|| {
+                        D::Error::custom(
+                            "packet bytes contain a character that is not lowercase hex",
+                        )
+                    })
+            })
+            .collect()
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct PacketBatcher {
+    packets: Vec<Packet>,
+    bytes: usize,
+}
+
+impl PacketBatcher {
+    pub fn push(&mut self, packet: Packet) -> Option<Vec<Packet>> {
+        if packet.data.len() > MAX_PACKET_BYTES {
+            return None;
+        }
+        self.bytes += packet.data.len();
+        self.packets.push(packet);
+        (self.bytes >= PACKET_BATCH_BYTES || self.packets.len() >= PACKET_BATCH_MAX)
+            .then(|| self.take())
+    }
+
+    pub fn take(&mut self) -> Vec<Packet> {
+        self.bytes = 0;
+        std::mem::take(&mut self.packets)
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.packets.is_empty()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Message {
     Hello(Hello),
-    Batch { events: Vec<NetworkEvent> },
+    Batch {
+        events: Vec<NetworkEvent>,
+    },
     Health(CollectorHealth),
-    Goodbye { reason: String },
-    Request { method: String },
-    Response { ok: bool, body: Value },
+    Goodbye {
+        reason: String,
+    },
+    Packets {
+        interface: u32,
+        packets: Vec<Packet>,
+    },
+    Request {
+        method: String,
+    },
+    Response {
+        ok: bool,
+        body: Value,
+    },
 }
 
 #[derive(Debug)]

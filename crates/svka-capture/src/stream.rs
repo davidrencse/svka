@@ -3,6 +3,16 @@ use std::io::{Read, Write};
 use crate::{CaptureError, MAX_PACKET};
 
 pub const STREAM_MAGIC: &[u8; 8] = b"SVKAPKT1";
+pub const HEARTBEAT_LINK: u32 = u32::MAX;
+
+#[must_use]
+pub const fn heartbeat() -> StreamPacket {
+    StreamPacket {
+        timestamp_ns: 0,
+        link_type: HEARTBEAT_LINK,
+        data: Vec::new(),
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StreamPacket {

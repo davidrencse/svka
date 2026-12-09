@@ -1,12 +1,15 @@
+use std::collections::VecDeque;
 use std::time::Instant;
 use svka_analyze::tables::TableMitm;
 
 use crate::record::FindingJournal;
+use crate::worker::{FrameParser, WorkerLine};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
+use svka_capture::stream::StreamPacket;
 use svka_collect_windows::Table;
-use svka_ipc::CollectorHealth;
+use svka_ipc::{CollectorHealth, Packet};
 use svka_model::NetworkEvent;
 use svka_normalize::events::StreamFold;
 use svka_state::flows::{FlowLimits, FlowTracker};
@@ -34,6 +37,21 @@ pub struct DaemonHealth {
     pub dropped_at_connect: u64,
 }
 
+pub type ParserFactory = Box<dyn Fn() -> Result<Box<dyn FrameParser>, String> + Send>;
+pub const PARSER_RETRY_SECONDS: u64 = 60;
+pub const MAX_PENDING: usize = 65_536;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PacketHealth {
+    pub received: u64,
+    pub parsed: u64,
+    pub unparsed: u64,
+    pub dropped: u64,
+    pub unmatched: u64,
+    pub parser_starts: u64,
+    pub parser_error: Option<String>,
+}
+
 pub struct DaemonState {
     fold: StreamFold,
     flows: FlowTracker,
@@ -42,6 +60,12 @@ pub struct DaemonState {
     journal_error: Option<String>,
     health: DaemonHealth,
     started: Instant,
+    factory: Option<ParserFactory>,
+    parser: Option<Box<dyn FrameParser>>,
+    parser_failed_at: Option<Instant>,
+    pending: VecDeque<(u64, u32, u64)>,
+    sequence: u64,
+    packets: PacketHealth,
 }
 
 impl Default for DaemonState {
@@ -61,6 +85,129 @@ impl DaemonState {
             journal_error: None,
             health: DaemonHealth::default(),
             started: Instant::now(),
+            factory: None,
+            parser: None,
+            parser_failed_at: None,
+            pending: VecDeque::new(),
+            sequence: 0,
+            packets: PacketHealth::default(),
+        }
+    }
+
+    pub fn set_parser(&mut self, factory: ParserFactory) {
+        self.factory = Some(factory);
+    }
+
+    fn parser_ready(&mut self) -> bool {
+        if self.parser.is_some() {
+            return true;
+        }
+        let Some(factory) = &self.factory else {
+            if self.packets.parser_error.is_none() {
+                self.packets.parser_error = Some("no packet parser is configured".to_owned());
+            }
+            return false;
+        };
+        if self
+            .parser_failed_at
+            .is_some_and(|failed| failed.elapsed().as_secs() < PARSER_RETRY_SECONDS)
+        {
+            return false;
+        }
+        self.packets.parser_starts = self.packets.parser_starts.saturating_add(1);
+        match factory() {
+            Ok(parser) => {
+                self.parser = Some(parser);
+                self.packets.parser_error = None;
+                true
+            }
+            Err(reason) => {
+                self.parser_failed_at = Some(Instant::now());
+                self.packets.parser_error = Some(reason);
+                false
+            }
+        }
+    }
+
+    pub fn packets(&mut self, interface: u32, packets: Vec<Packet>) {
+        let count = u64::try_from(packets.len()).unwrap_or(u64::MAX);
+        self.packets.received = self.packets.received.saturating_add(count);
+        if !self.parser_ready() {
+            self.packets.dropped = self.packets.dropped.saturating_add(count);
+            return;
+        }
+        for packet in packets {
+            if self.pending.len() >= MAX_PENDING {
+                self.packets.dropped = self.packets.dropped.saturating_add(1);
+                continue;
+            }
+            self.sequence = self.sequence.wrapping_add(1);
+            let sent = self.parser.as_mut().is_some_and(|parser| {
+                parser.try_send(StreamPacket {
+                    timestamp_ns: self.sequence,
+                    link_type: packet.link_type,
+                    data: packet.data,
+                })
+            });
+            if sent {
+                self.pending
+                    .push_back((self.sequence, interface, packet.at_ms));
+            } else {
+                self.packets.dropped = self.packets.dropped.saturating_add(1);
+            }
+        }
+        self.drain_parser();
+        self.persist();
+    }
+
+    pub fn drain_parser(&mut self) {
+        let Some(parser) = self.parser.as_mut() else {
+            return;
+        };
+        let lines = parser.poll();
+        for line in lines {
+            let (sequence, frame) = match line {
+                WorkerLine::Frame {
+                    timestamp_ns,
+                    frame,
+                } => (timestamp_ns, Some(frame)),
+                WorkerLine::Unparsed { timestamp_ns, .. } => (timestamp_ns, None),
+                WorkerLine::Done(_) | WorkerLine::Failed(_) => {
+                    let reason = match line {
+                        WorkerLine::Failed(reason) => reason,
+                        _ => "the packet parser exited".to_owned(),
+                    };
+                    self.parser = None;
+                    self.parser_failed_at = Some(Instant::now());
+                    self.packets.parser_error = Some(reason);
+                    let lost = u64::try_from(self.pending.len()).unwrap_or(u64::MAX);
+                    self.packets.dropped = self.packets.dropped.saturating_add(lost);
+                    self.pending.clear();
+                    break;
+                }
+            };
+            while self
+                .pending
+                .front()
+                .is_some_and(|front| front.0 != sequence)
+            {
+                self.pending.pop_front();
+                self.packets.unmatched = self.packets.unmatched.saturating_add(1);
+            }
+            let Some((_, interface, at_ms)) = self.pending.pop_front() else {
+                self.packets.unmatched = self.packets.unmatched.saturating_add(1);
+                continue;
+            };
+            match frame {
+                Some(frame) => {
+                    self.packets.parsed = self.packets.parsed.saturating_add(1);
+                    let profile = self.mitm.profile_for(interface);
+                    self.mitm
+                        .engine
+                        .observe_frame(interface, &profile, &frame, at_ms);
+                }
+                None => self.packets.unparsed = self.packets.unparsed.saturating_add(1),
+            }
         }
     }
 
@@ -106,6 +253,14 @@ impl DaemonState {
             self.flows.apply(event);
             self.mitm.apply(event);
         }
+        self.drain_parser();
+        self.persist();
+        let count = u64::try_from(events.len()).unwrap_or(u64::MAX);
+        self.health.events_received = self.health.events_received.saturating_add(count);
+        self.health.events_since_connect = self.health.events_since_connect.saturating_add(count);
+    }
+
+    fn persist(&mut self) {
         if let Some(journal) = &mut self.journal {
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -115,9 +270,6 @@ impl DaemonState {
             journal.record(&self.mitm.report(), now);
             journal.save_baselines(self.mitm.export_baselines().as_ref(), now);
         }
-        let count = u64::try_from(events.len()).unwrap_or(u64::MAX);
-        self.health.events_received = self.health.events_received.saturating_add(count);
-        self.health.events_since_connect = self.health.events_since_connect.saturating_add(count);
     }
 
     pub fn collector_health(&mut self, health: CollectorHealth) {
@@ -171,6 +323,7 @@ impl DaemonState {
             "limitations": limitations,
             "journal": self.journal.as_ref().map(|journal| &journal.health),
             "journal_error": self.journal_error,
+            "packets": self.packets,
             "stream_problems": self.fold.problems.len() as u64 + self.fold.problems_truncated,
             "flows": {
                 "open": report.open.len(),

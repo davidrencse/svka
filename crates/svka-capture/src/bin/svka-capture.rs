@@ -55,7 +55,13 @@ fn capture(device: &str, seconds: Option<u64>, snap: u32) -> ExitCode {
                 }
             }
             Ok(None) => {
-                if output.flush().is_err() {
+                if svka_capture::stream::write_packet(
+                    &mut output,
+                    &svka_capture::stream::heartbeat(),
+                )
+                .is_err()
+                    || output.flush().is_err()
+                {
                     return ExitCode::from(74);
                 }
             }

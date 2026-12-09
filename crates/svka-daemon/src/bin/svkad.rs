@@ -9,10 +9,11 @@ mod windows_main {
     use std::sync::{Arc, OnceLock};
     use std::time::Duration;
 
-    use svka_daemon::daemon::{DaemonConfig, run};
+    use svka_daemon::daemon::{DaemonConfig, parser_helper, run};
+    use svka_daemon::worker::WORKER_CONTAINER;
     use svka_daemon::{
-        Arguments, DAEMON_ACCOUNT, InstallSpec, install, journal_sddl, run_as_service,
-        secure_directory, uninstall,
+        Arguments, DAEMON_ACCOUNT, InstallSpec, appcontainer_sid, delete_appcontainer, install,
+        journal_sddl, run_as_service, secure_directory, uninstall,
     };
     use svka_ipc::{COLLECTOR_SERVICE, DAEMON_SERVICE, PeerCheck};
 
@@ -30,8 +31,36 @@ mod windows_main {
             collector: PeerCheck::Service(COLLECTOR_SERVICE.to_owned()),
             duration: None,
             journal: SERVICE_JOURNAL.get().cloned().flatten(),
+            parser: parser_helper(),
         };
         run(&config, stop)
+    }
+
+    fn parser_access(grant: bool) -> Result<(), String> {
+        let sid = appcontainer_sid(WORKER_CONTAINER).map_err(|error| error.to_string())?;
+        let Some(directory) = parser_helper().and_then(|path| path.parent().map(PathBuf::from))
+        else {
+            return Err("the svkad directory could not be determined".to_owned());
+        };
+        let mut command = std::process::Command::new("icacls");
+        command.arg(&directory);
+        if grant {
+            command.args(["/grant", &format!("*{sid}:(OI)(CI)(RX)")]);
+        } else {
+            command.args(["/remove", &format!("*{sid}")]);
+        }
+        let status = command
+            .stdout(std::process::Stdio::null())
+            .status()
+            .map_err(|error| error.to_string())?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!(
+                "icacls could not change parser access on {}",
+                directory.display()
+            ))
+        }
     }
 
     fn service_arguments(arguments: &Arguments) -> Vec<String> {
@@ -65,6 +94,7 @@ mod windows_main {
                     collector,
                     duration: arguments.seconds.map(Duration::from_secs),
                     journal: journal(arguments),
+                    parser: parser_helper(),
                 };
                 run(&config, &Arc::new(AtomicBool::new(false)))
             }
@@ -88,9 +118,15 @@ mod windows_main {
                     automatic: !arguments.demand,
                     arguments: &service_arguments(arguments),
                 })
-                .map_err(|error| error.to_string())
+                .map_err(|error| error.to_string())?;
+                parser_access(true)
             }
-            "uninstall" => uninstall(DAEMON_SERVICE).map_err(|error| error.to_string()),
+            "uninstall" => {
+                uninstall(DAEMON_SERVICE).map_err(|error| error.to_string())?;
+                let _ = parser_access(false);
+                let _ = delete_appcontainer(WORKER_CONTAINER);
+                Ok(())
+            }
             other => Err(format!("unknown command {other}")),
         }
     }

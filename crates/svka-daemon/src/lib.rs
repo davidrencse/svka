@@ -17,7 +17,7 @@ mod ffi_sandbox;
 #[cfg(windows)]
 pub use ffi_sandbox::{Sandboxed, appcontainer_sid, delete_appcontainer, spawn_sandboxed};
 
-#[cfg(windows)]
+pub mod relay;
 pub mod worker;
 
 #[cfg(windows)]
