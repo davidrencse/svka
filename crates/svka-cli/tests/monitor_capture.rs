@@ -74,6 +74,7 @@ fn exercise() -> Exercise {
     let client = TcpStream::connect(("127.0.0.1", port)).expect("connect");
     let (server, _) = listener.accept().expect("accept");
     let client_port = client.local_addr().expect("client address").port();
+    powershell("Resolve-DnsName -Name github.com -Type A -DnsOnly | Out-Null");
     std::thread::sleep(Duration::from_secs(4));
     loopback_route("Remove-NetRoute");
     powershell("Remove-NetFirewallRule -Name svka-monitor-check");
@@ -105,13 +106,25 @@ fn check(events: &[Value], exercise: &Exercise) -> (String, bool) {
     let rules = pair(events, "firewall_rules", rule);
     let connected = lifecycle(events, "connect", exercise.client_port, exercise.port);
     let accepted = lifecycle(events, "accept", exercise.port, exercise.client_port);
+    let dns = position(events, |event| {
+        event["kind"] == "dns"
+            && event["payload"]["name"].as_str().is_some_and(|name| {
+                name.trim_end_matches('.')
+                    .eq_ignore_ascii_case("github.com")
+            })
+    });
+    let dns_sample = events
+        .iter()
+        .find(|event| event["kind"] == "dns")
+        .map(|event| event["payload"].to_string())
+        .unwrap_or_default();
     let lifecycle_total = events
         .iter()
         .filter(|event| event["kind"] == "socket_lifecycle")
         .count();
     let ordered = |(added, removed): (Option<u64>, Option<u64>)| added.is_some() && added < removed;
     let report = format!(
-        "{} events; route {routes:?}; listener port {} {sockets:?}; firewall rule {rules:?}; {lifecycle_total} connection events, connect {connected:?} accept {accepted:?} from client port {}",
+        "{} events; route {routes:?}; listener port {} {sockets:?}; firewall rule {rules:?}; {lifecycle_total} connection events, connect {connected:?} accept {accepted:?} from client port {}; github.com query {dns:?}; first dns payload {dns_sample}",
         events.len(),
         exercise.port,
         exercise.client_port
@@ -120,7 +133,8 @@ fn check(events: &[Value], exercise: &Exercise) -> (String, bool) {
         && ordered(sockets)
         && ordered(rules)
         && connected.is_some()
-        && accepted.is_some();
+        && accepted.is_some()
+        && dns.is_some();
     (report, passed)
 }
 

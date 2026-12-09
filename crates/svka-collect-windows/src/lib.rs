@@ -35,8 +35,9 @@ pub use config::{
     is_indirect_string, parse_firewall_rule, parse_hosts,
 };
 pub use etw_decode::{
-    ConnectionAction, ConnectionEvent, KERNEL_NETWORK_KEYWORD_IPV4, KERNEL_NETWORK_KEYWORD_IPV6,
-    KERNEL_NETWORK_PROVIDER, decode_kernel_network, kernel_network_action,
+    ConnectionAction, ConnectionEvent, DNS_CLIENT_PROVIDER, DNS_QUERY_COMPLETED, DnsQueryEvent,
+    KERNEL_NETWORK_KEYWORD_IPV4, KERNEL_NETWORK_KEYWORD_IPV6, KERNEL_NETWORK_PROVIDER, TraceEvent,
+    decode_dns_query, decode_kernel_network, kernel_network_action,
 };
 pub use types::{
     Adapter, BootIdentity, Family, HostSnapshot, ImagePathSource, InterfaceMetric, KernelRoute,
@@ -176,17 +177,17 @@ pub struct TraceError {
     pub needs_elevation: bool,
 }
 
-pub struct ConnectionTrace {
+pub struct EventTrace {
     #[cfg(windows)]
-    _inner: ffi_etw::ConnectionTrace,
-    receiver: std::sync::mpsc::Receiver<ConnectionEvent>,
+    _inner: ffi_etw::EventTrace,
+    receiver: std::sync::mpsc::Receiver<TraceEvent>,
 }
 
-impl ConnectionTrace {
+impl EventTrace {
     #[cfg(windows)]
     pub fn start() -> Result<Self, TraceError> {
         let (sender, receiver) = std::sync::mpsc::channel();
-        ffi_etw::ConnectionTrace::start(sender)
+        ffi_etw::EventTrace::start(sender)
             .map(|inner| Self {
                 _inner: inner,
                 receiver,
@@ -208,7 +209,7 @@ impl ConnectionTrace {
     }
 
     #[must_use]
-    pub fn drain(&self) -> Vec<ConnectionEvent> {
+    pub fn drain(&self) -> Vec<TraceEvent> {
         self.receiver.try_iter().collect()
     }
 }

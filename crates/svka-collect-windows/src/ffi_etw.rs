@@ -14,8 +14,8 @@ use windows::Win32::System::Diagnostics::Etw::{
 use windows::core::{GUID, HSTRING, PCWSTR, PWSTR};
 
 use crate::etw_decode::{
-    ConnectionEvent, KERNEL_NETWORK_KEYWORD_IPV4, KERNEL_NETWORK_KEYWORD_IPV6,
-    KERNEL_NETWORK_PROVIDER, decode_kernel_network,
+    DNS_CLIENT_PROVIDER, KERNEL_NETWORK_KEYWORD_IPV4, KERNEL_NETWORK_KEYWORD_IPV6,
+    KERNEL_NETWORK_PROVIDER, TraceEvent, decode_dns_query, decode_kernel_network,
 };
 
 const SESSION_NAME: &str = "svka-monitor-kernel-network";
@@ -23,7 +23,7 @@ const TRACE_LEVEL_INFORMATION: u8 = 4;
 const CLIENT_CONTEXT_SYSTEM_TIME: u32 = 2;
 const INVALID_PROCESSTRACE_HANDLE: u64 = u64::MAX;
 
-type Context = Sender<ConnectionEvent>;
+type Context = Sender<TraceEvent>;
 
 #[derive(Debug)]
 pub struct EtwError {
@@ -66,19 +66,21 @@ unsafe extern "system" fn on_event(record: *mut EVENT_RECORD) {
     let Some(record) = (unsafe { record.as_ref() }) else {
         return;
     };
-    if record.EventHeader.ProviderId != GUID::from_u128(KERNEL_NETWORK_PROVIDER) {
-        return;
-    }
     let length = usize::from(record.UserDataLength);
     if record.UserData.is_null() || length == 0 {
         return;
     }
     let data = unsafe { core::slice::from_raw_parts(record.UserData.cast::<u8>(), length) };
-    let Some(event) = decode_kernel_network(
-        record.EventHeader.EventDescriptor.Id,
-        data,
-        record.EventHeader.TimeStamp,
-    ) else {
+    let header = &record.EventHeader;
+    let id = header.EventDescriptor.Id;
+    let event = if header.ProviderId == GUID::from_u128(KERNEL_NETWORK_PROVIDER) {
+        decode_kernel_network(id, data, header.TimeStamp).map(TraceEvent::Connection)
+    } else if header.ProviderId == GUID::from_u128(DNS_CLIENT_PROVIDER) {
+        decode_dns_query(id, header.ProcessId, data, header.TimeStamp).map(TraceEvent::DnsQuery)
+    } else {
+        None
+    };
+    let Some(event) = event else {
         return;
     };
     if let Some(sender) = unsafe { record.UserContext.cast::<Context>().as_ref() } {
@@ -125,7 +127,24 @@ fn start_session() -> Result<CONTROLTRACE_HANDLE, EtwError> {
     }
 }
 
-pub struct ConnectionTrace {
+fn enable(control: CONTROLTRACE_HANDLE, provider: u128, keywords: u64) -> u32 {
+    let provider = GUID::from_u128(provider);
+    let status = unsafe {
+        EnableTraceEx2(
+            control,
+            &raw const provider,
+            EVENT_CONTROL_CODE_ENABLE_PROVIDER.0,
+            TRACE_LEVEL_INFORMATION,
+            keywords,
+            0,
+            0,
+            None,
+        )
+    };
+    status.0
+}
+
+pub struct EventTrace {
     control: CONTROLTRACE_HANDLE,
     trace: PROCESSTRACE_HANDLE,
     thread: Option<JoinHandle<()>>,
@@ -133,22 +152,15 @@ pub struct ConnectionTrace {
     name: Vec<u16>,
 }
 
-impl ConnectionTrace {
-    pub fn start(sender: Sender<ConnectionEvent>) -> Result<Self, EtwError> {
+impl EventTrace {
+    pub fn start(sender: Sender<TraceEvent>) -> Result<Self, EtwError> {
         let control = start_session()?;
-        let provider = GUID::from_u128(KERNEL_NETWORK_PROVIDER);
-        let status = unsafe {
-            EnableTraceEx2(
-                control,
-                &raw const provider,
-                EVENT_CONTROL_CODE_ENABLE_PROVIDER.0,
-                TRACE_LEVEL_INFORMATION,
-                KERNEL_NETWORK_KEYWORD_IPV4 | KERNEL_NETWORK_KEYWORD_IPV6,
-                0,
-                0,
-                None,
-            )
-        };
+        let status = enable(
+            control,
+            KERNEL_NETWORK_PROVIDER,
+            KERNEL_NETWORK_KEYWORD_IPV4 | KERNEL_NETWORK_KEYWORD_IPV6,
+        );
+        let dns_status = enable(control, DNS_CLIENT_PROVIDER, u64::MAX);
         let mut trace = Self {
             control,
             trace: PROCESSTRACE_HANDLE {
@@ -158,10 +170,16 @@ impl ConnectionTrace {
             context: Box::new(sender),
             name: SESSION_NAME.encode_utf16().chain(Some(0)).collect(),
         };
-        if status.0 != 0 {
+        if status != 0 {
             return Err(EtwError {
-                stage: "enable_provider",
-                code: status.0,
+                stage: "enable_kernel_network",
+                code: status,
+            });
+        }
+        if dns_status != 0 {
+            return Err(EtwError {
+                stage: "enable_dns_client",
+                code: dns_status,
             });
         }
         let mut logfile = EVENT_TRACE_LOGFILEW {
@@ -190,7 +208,7 @@ impl ConnectionTrace {
     }
 }
 
-impl Drop for ConnectionTrace {
+impl Drop for EventTrace {
     fn drop(&mut self) {
         let mut properties = Properties::new();
         let _ = unsafe {

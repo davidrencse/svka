@@ -7,6 +7,9 @@ use crate::types::Family;
 pub const KERNEL_NETWORK_PROVIDER: u128 = 0x7dd4_2a49_5329_4832_8dfd_43d9_7915_3a88;
 pub const KERNEL_NETWORK_KEYWORD_IPV4: u64 = 0x10;
 pub const KERNEL_NETWORK_KEYWORD_IPV6: u64 = 0x20;
+pub const DNS_CLIENT_PROVIDER: u128 = 0x1c95_126e_7eea_49a9_a3fe_a378_b03d_db4d;
+pub const DNS_QUERY_COMPLETED: u16 = 3008;
+const MAX_TEXT_UNITS: usize = 4096;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -27,6 +30,77 @@ pub struct ConnectionEvent {
     pub remote_address: IpAddr,
     pub remote_port: u16,
     pub observed_100ns: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DnsQueryEvent {
+    pub pid: u32,
+    pub name: String,
+    pub query_type: u32,
+    pub options: u64,
+    pub status: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub results: Vec<String>,
+    pub observed_100ns: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "source", rename_all = "snake_case")]
+pub enum TraceEvent {
+    Connection(ConnectionEvent),
+    DnsQuery(DnsQueryEvent),
+}
+
+fn text(data: &[u8], offset: usize) -> Option<(String, usize)> {
+    let mut units = Vec::new();
+    let mut position = offset;
+    loop {
+        let unit = u16::from_le_bytes(bytes::<2>(data, position)?);
+        position = position.checked_add(2)?;
+        if unit == 0 {
+            break;
+        }
+        if units.len() >= MAX_TEXT_UNITS {
+            return None;
+        }
+        units.push(unit);
+    }
+    Some((String::from_utf16_lossy(&units), position))
+}
+
+#[must_use]
+pub fn decode_dns_query(
+    event_id: u16,
+    pid: u32,
+    data: &[u8],
+    observed_100ns: i64,
+) -> Option<DnsQueryEvent> {
+    if event_id != DNS_QUERY_COMPLETED {
+        return None;
+    }
+    let (name, offset) = text(data, 0)?;
+    let query_type = u32::from_le_bytes(bytes::<4>(data, offset)?);
+    let options = u64::from_le_bytes(bytes::<8>(data, offset + 4)?);
+    let status = u32::from_le_bytes(bytes::<4>(data, offset + 12)?);
+    let results = match text(data, offset + 16) {
+        Some((value, _)) => value
+            .split(';')
+            .map(str::trim)
+            .filter(|item| !item.is_empty())
+            .map(str::to_owned)
+            .collect(),
+        None => Vec::new(),
+    };
+    Some(DnsQueryEvent {
+        pid,
+        name,
+        query_type,
+        options,
+        status,
+        results,
+        observed_100ns,
+    })
 }
 
 #[must_use]
@@ -131,6 +205,37 @@ mod tests {
             event.remote_address,
             "2001:db8::1".parse::<IpAddr>().expect("ip")
         );
+    }
+
+    fn wide(value: &str) -> Vec<u8> {
+        value
+            .encode_utf16()
+            .chain(Some(0))
+            .flat_map(u16::to_le_bytes)
+            .collect()
+    }
+
+    #[test]
+    fn decodes_a_completed_dns_query() {
+        let mut data = wide("example.com");
+        data.extend_from_slice(&1u32.to_le_bytes());
+        data.extend_from_slice(&0x4000u64.to_le_bytes());
+        data.extend_from_slice(&0u32.to_le_bytes());
+        data.extend_from_slice(&wide("192.0.2.1;192.0.2.2;"));
+        let event = decode_dns_query(3008, 77, &data, 5).expect("decodes");
+        assert_eq!(event.name, "example.com");
+        assert_eq!((event.query_type, event.status, event.pid), (1, 0, 77));
+        assert_eq!(event.results, vec!["192.0.2.1", "192.0.2.2"]);
+        for length in 0..data.len() - wide("192.0.2.1;192.0.2.2;").len() {
+            assert!(decode_dns_query(3008, 77, &data[..length], 5).is_none());
+        }
+        assert!(decode_dns_query(3009, 77, &data, 5).is_none());
+        let unterminated: Vec<u8> = "x"
+            .repeat(MAX_TEXT_UNITS + 1)
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        assert!(decode_dns_query(3008, 1, &unterminated, 0).is_none());
     }
 
     #[test]

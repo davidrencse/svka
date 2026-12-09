@@ -6,7 +6,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use svka_collect_windows::{ChangeWatcher, ConnectionTrace, Table, baseline, diff};
+use svka_collect_windows::{ChangeWatcher, EventTrace, Table, baseline, diff};
 use svka_model::{NetworkEvent, SchemaVersion, Timestamp};
 use svka_normalize::events::{Sequencer, StreamFold, fold, timestamp};
 
@@ -38,17 +38,17 @@ impl Stream<'_> {
         writeln!(self.output, "{line}").map_err(|error| error.to_string())
     }
 
-    fn connections(&mut self, trace: Option<&ConnectionTrace>) -> Result<(), String> {
+    fn traced(&mut self, trace: Option<&EventTrace>) -> Result<(), String> {
         let Some(trace) = trace else {
             return Ok(());
         };
-        let connections = trace.drain();
-        if connections.is_empty() {
+        let traced = trace.drain();
+        if traced.is_empty() {
             return Ok(());
         }
         let time = self.now()?;
-        for connection in &connections {
-            let event = self.sequencer.connection(time, connection);
+        for item in &traced {
+            let event = self.sequencer.trace(time, item);
             self.write(&event)?;
         }
         Ok(())
@@ -101,17 +101,17 @@ pub fn run(options: &Options) -> ExitCode {
             None
         }
     };
-    let trace = match ConnectionTrace::start() {
+    let trace = match EventTrace::start() {
         Ok(trace) => Some(trace),
         Err(error) if error.needs_elevation => {
             eprintln!(
-                "visibility: per-process connection events need administrator rights; sockets are still seen by polling"
+                "visibility: per-process connection and DNS events need administrator rights; sockets are still seen by polling"
             );
             None
         }
         Err(error) => {
             eprintln!(
-                "visibility: connection event trace unavailable ({} failed with Windows error {}); sockets are still seen by polling",
+                "visibility: connection and DNS event trace unavailable ({} failed with Windows error {}); sockets are still seen by polling",
                 error.stage, error.code
             );
             None
@@ -137,7 +137,7 @@ pub fn run(options: &Options) -> ExitCode {
 fn watch(
     stream: &mut Stream<'_>,
     watcher: Option<&ChangeWatcher>,
-    trace: Option<&ConnectionTrace>,
+    trace: Option<&EventTrace>,
     options: &Options,
 ) -> Result<(), String> {
     let started = Instant::now();
@@ -177,7 +177,7 @@ fn watch(
             due.extend([Table::Neighbors, Table::Hosts]);
             last_neighbors = Instant::now();
         }
-        stream.connections(trace)?;
+        stream.traced(trace)?;
         for table in due {
             stream.refresh(table)?;
         }
@@ -223,6 +223,7 @@ pub fn summary_json(folded: &StreamFold, errors: &[String]) -> Value {
     json!({
         "events": folded.events,
         "connection_events": folded.connections,
+        "dns_events": folded.dns_queries,
         "tables": tables,
         "problems": folded.problems.iter().map(ToString::to_string).collect::<Vec<_>>(),
         "unreadable_lines": errors,
@@ -233,8 +234,8 @@ pub fn summary(folded: &StreamFold, errors: &[String]) -> String {
     let mut output = String::new();
     let _ = writeln!(
         output,
-        "{} events, {} of them per-process connection events",
-        folded.events, folded.connections
+        "{} events, {} per-process connection events, {} DNS query events",
+        folded.events, folded.connections, folded.dns_queries
     );
     let rows: Vec<Vec<String>> = Table::ALL
         .iter()
