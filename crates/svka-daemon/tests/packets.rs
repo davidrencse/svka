@@ -315,3 +315,64 @@ fn capture_arguments() {
         assert!(svka_daemon::parse(&arguments).is_err(), "{bad:?}");
     }
 }
+
+#[test]
+fn capture_purge_needs_an_administrator_and_is_journaled() {
+    let root = std::env::temp_dir().join(format!("svka-daemon-purge-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let store_directory = root.join("capture");
+    let journal_directory = root.join("journal");
+    let caps = svka_capture::Caps::new(64 << 20, 3_600 * 1_000_000_000);
+    let mut state = DaemonState::default();
+    state.attach_journal(
+        svka_daemon::record::FindingJournal::open(&journal_directory, None).expect("journal"),
+    );
+    let opener_directory = store_directory.clone();
+    state.enable_capture(Box::new(move || {
+        svka_capture::CaptureStore::open(&opener_directory, caps, &PlainWrap)
+            .map_err(|error| error.to_string())
+    }));
+    let mut stored = packet(1, dns_query());
+    stored.wall_ns = 1_700_000_000_000_000_000;
+    state.packets(2, vec![stored]);
+    let user = svka_daemon::state::Caller {
+        administrator: false,
+        sid: Some("S-1-5-21-1-2-3-1001".to_owned()),
+    };
+    let refused = state.command("capture purge", &user).expect_err("refused");
+    assert!(refused.contains("Administrator"), "{refused}");
+    assert_eq!(
+        state.answer("capture").expect("capture")["segments"]
+            .as_array()
+            .map(Vec::len),
+        Some(1)
+    );
+
+    let admin = svka_daemon::state::Caller {
+        administrator: true,
+        sid: Some("S-1-5-21-1-2-3-500".to_owned()),
+    };
+    let purged = state.command("capture purge", &admin).expect("purge");
+    assert_eq!(purged["files_removed"], 2, "{purged}");
+    assert_eq!(purged["reopened"], true, "{purged}");
+    assert_eq!(purged["journaled"], true, "{purged}");
+    assert_eq!(
+        state.answer("capture").expect("capture")["segments"]
+            .as_array()
+            .map(Vec::len),
+        Some(0)
+    );
+    drop(state);
+
+    let mut audits = Vec::new();
+    svka_journal::visit(&journal_directory, |entry: &svka_journal::Entry| {
+        if entry.category == "capture_access" {
+            audits.push(entry.record.clone());
+        }
+    })
+    .expect("journal verifies");
+    assert_eq!(audits.len(), 1);
+    assert_eq!(audits[0]["action"], "purge");
+    assert_eq!(audits[0]["caller"], "S-1-5-21-1-2-3-500");
+    let _ = std::fs::remove_dir_all(&root);
+}

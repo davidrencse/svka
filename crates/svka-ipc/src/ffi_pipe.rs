@@ -13,8 +13,9 @@ use windows::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
 };
 use windows::Win32::Security::{
-    GetTokenInformation, LookupAccountNameW, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES,
-    SID_NAME_USE, TOKEN_QUERY, TOKEN_USER, TokenUser,
+    CheckTokenMembership, CreateWellKnownSid, GetTokenInformation, LookupAccountNameW,
+    PSECURITY_DESCRIPTOR, PSID, RevertToSelf, SECURITY_ATTRIBUTES, SECURITY_MAX_SID_SIZE,
+    SID_NAME_USE, TOKEN_QUERY, TOKEN_USER, TokenUser, WinBuiltinAdministratorsSid,
 };
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, FILE_FLAGS_AND_ATTRIBUTES,
@@ -24,16 +25,17 @@ use windows::Win32::Storage::FileSystem::{
 use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeClientProcessId,
-    GetNamedPipeServerProcessId, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
-    PIPE_UNLIMITED_INSTANCES, PIPE_WAIT, WaitNamedPipeW,
+    GetNamedPipeServerProcessId, ImpersonateNamedPipeClient, PIPE_READMODE_BYTE,
+    PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+    WaitNamedPipeW,
 };
 use windows::Win32::System::Services::{
     CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatusEx, SC_HANDLE,
     SC_MANAGER_CONNECT, SC_STATUS_PROCESS_INFO, SERVICE_QUERY_STATUS, SERVICE_STATUS_PROCESS,
 };
 use windows::Win32::System::Threading::{
-    CreateEventW, GetCurrentProcess, OpenProcess, OpenProcessToken,
-    PROCESS_QUERY_LIMITED_INFORMATION, WaitForSingleObject,
+    CreateEventW, GetCurrentProcess, GetCurrentThread, OpenProcess, OpenProcessToken,
+    OpenThreadToken, PROCESS_QUERY_LIMITED_INFORMATION, WaitForSingleObject,
 };
 use windows::core::{HSTRING, PCWSTR, PWSTR};
 
@@ -289,6 +291,42 @@ impl PipeStream {
     #[must_use]
     pub fn peer_sid(&self) -> Option<&str> {
         self.peer_sid.as_deref()
+    }
+
+    pub fn peer_is_administrator(&self) -> Result<bool, PipeError> {
+        if !self.server {
+            return Err(PipeError {
+                stage: "peer_membership",
+                code: 0,
+            });
+        }
+        let mut sid = [0u8; SECURITY_MAX_SID_SIZE as usize];
+        let mut size = SECURITY_MAX_SID_SIZE;
+        let administrators = PSID(sid.as_mut_ptr().cast());
+        unsafe {
+            CreateWellKnownSid(
+                WinBuiltinAdministratorsSid,
+                None,
+                Some(administrators),
+                &raw mut size,
+            )
+        }
+        .map_err(|error| PipeError::new("administrators_sid", &error))?;
+        unsafe { ImpersonateNamedPipeClient(self.handle.0) }
+            .map_err(|error| PipeError::new("impersonate_client", &error))?;
+        let mut token = HANDLE::default();
+        let thread = unsafe { GetCurrentThread() };
+        let opened = unsafe { OpenThreadToken(thread, TOKEN_QUERY, true, &raw mut token) };
+        let reverted = unsafe { RevertToSelf() };
+        if reverted.is_err() {
+            std::process::abort();
+        }
+        opened.map_err(|error| PipeError::new("client_token", &error))?;
+        let token = Owned(token);
+        let mut member = windows::core::BOOL::default();
+        unsafe { CheckTokenMembership(Some(token.0), administrators, &raw mut member) }
+            .map_err(|error| PipeError::new("token_membership", &error))?;
+        Ok(member.as_bool())
     }
 
     fn transfer(&self, read: bool, buffer: *mut u8, length: usize) -> io::Result<usize> {

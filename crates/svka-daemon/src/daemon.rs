@@ -12,7 +12,7 @@ use svka_ipc::{
 use svka_capture::{Caps, CaptureStore, Dpapi};
 
 use crate::record::FindingJournal;
-use crate::state::DaemonState;
+use crate::state::{Caller, DaemonState};
 use crate::worker::{FrameParser, ParserWorker, WORKER_CONTAINER};
 use crate::{BACKOFF_START, next_backoff};
 
@@ -96,11 +96,11 @@ fn read_collector(state: &Arc<Mutex<DaemonState>>, stop: &Arc<AtomicBool>, peers
     }
 }
 
-fn respond(state: &Mutex<DaemonState>, method: &str) -> Message {
+fn respond(state: &Mutex<DaemonState>, method: &str, caller: &Caller) -> Message {
     let answer = state
         .lock()
         .map_err(|_| "daemon state lock poisoned".to_owned())
-        .and_then(|current| current.answer(method));
+        .and_then(|mut current| current.command(method, caller));
     match answer {
         Ok(body) => Message::Response { ok: true, body },
         Err(reason) => Message::Response {
@@ -114,8 +114,12 @@ fn client(mut stream: PipeStream, state: &Mutex<DaemonState>) {
     if handshake(&mut stream, Role::Daemon, Role::Client).is_err() {
         return;
     }
+    let caller = Caller {
+        administrator: stream.peer_is_administrator().unwrap_or(false),
+        sid: stream.peer_sid().map(str::to_owned),
+    };
     while let Ok(Message::Request { method }) = read_frame(&mut stream) {
-        let reply = respond(state, &method);
+        let reply = respond(state, &method, &caller);
         if write_frame(&mut stream, &reply).is_err() {
             return;
         }
@@ -132,10 +136,12 @@ pub fn run(config: &DaemonConfig, stop: &Arc<AtomicBool>) -> Result<(), String> 
         }
     }
     if let Some((directory, caps)) = &config.capture {
-        match CaptureStore::open(directory, *caps, &Dpapi::default()) {
-            Ok(store) => initial.attach_capture(store),
-            Err(error) => initial.capture_failed(error.to_string()),
-        }
+        let directory = directory.clone();
+        let caps = *caps;
+        initial.enable_capture(Box::new(move || {
+            CaptureStore::open(&directory, caps, &Dpapi::default())
+                .map_err(|error| error.to_string())
+        }));
     }
     if let Some(executable) = &config.parser {
         let executable = executable.to_string_lossy().into_owned();

@@ -193,6 +193,20 @@ impl FindingJournal {
         }
     }
 
+    pub fn audit(&mut self, now_unix_ms: u64, record: Value) -> Result<(), String> {
+        match self.journal.append(now_unix_ms, "capture_access", record) {
+            Ok(_) => {
+                self.health.written += 1;
+                Ok(())
+            }
+            Err(error) => {
+                self.health.write_failures += 1;
+                self.health.last_error = Some(error.to_string());
+                Err(error.to_string())
+            }
+        }
+    }
+
     pub fn record(&mut self, report: &MitmReport, now_unix_ms: u64) {
         if self
             .last_record_ms

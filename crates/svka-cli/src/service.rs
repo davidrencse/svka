@@ -5,6 +5,7 @@ use serde_json::Value;
 use svka_state::flows::FlowReport;
 
 const METHODS: [&str; 5] = ["status", "tables", "flows", "mitm", "capture"];
+const CAPTURE_ACTIONS: [&str; 2] = ["status", "purge"];
 
 #[cfg(windows)]
 fn ask(method: &str) -> Result<Value, String> {
@@ -186,7 +187,20 @@ pub fn command(positional: &[String], json: bool) -> ExitCode {
         eprintln!("svka daemon {method}: use one of {}", METHODS.join(", "));
         return ExitCode::from(64);
     }
-    let value = match ask(method) {
+    let action = positional.get(1).map_or("status", String::as_str);
+    if method == "capture" && !CAPTURE_ACTIONS.contains(&action) {
+        eprintln!(
+            "svka daemon capture {action}: use one of {}",
+            CAPTURE_ACTIONS.join(", ")
+        );
+        return ExitCode::from(64);
+    }
+    let request = if method == "capture" && action == "purge" {
+        "capture purge"
+    } else {
+        method
+    };
+    let value = match ask(request) {
         Ok(value) => value,
         Err(reason) => {
             eprintln!("{reason}");
@@ -199,6 +213,20 @@ pub fn command(positional: &[String], json: bool) -> ExitCode {
     let rendered = match method {
         "status" => render_status(&value),
         "tables" => render_tables(&value),
+        "capture" if request == "capture purge" => format!(
+            "removed {} capture files including the data key; the store {}; the purge {} journaled\n",
+            value["files_removed"],
+            if value["reopened"] == true {
+                "was reopened with a new key"
+            } else {
+                "is closed"
+            },
+            if value["journaled"] == true {
+                "was"
+            } else {
+                "was not"
+            }
+        ),
         "capture" => render_capture(&value),
         "mitm" => match serde_json::from_value::<svka_analyze::mitm::MitmReport>(value) {
             Ok(report) => crate::mitm::render(

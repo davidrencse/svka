@@ -201,7 +201,12 @@ fn cli_check() -> Value {
         capture_ok && capture_text.contains("segments") && status_text.contains("capture store:"),
         "{capture_text}\n{status_text}"
     );
-    json!({"status": status_text, "tables": tables_text, "mitm": mitm_text, "capture": capture_text})
+    let (purge_ok, purge_text) = run(&cli, &["daemon", "capture", "purge"]);
+    assert!(
+        purge_ok && purge_text.contains("was reopened") && purge_text.contains("was journaled"),
+        "{purge_text}"
+    );
+    json!({"status": status_text, "tables": tables_text, "mitm": mitm_text, "capture": capture_text, "purge": purge_text})
 }
 
 fn sample(pid: u32) -> (u64, f64) {

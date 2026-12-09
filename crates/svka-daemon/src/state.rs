@@ -38,6 +38,7 @@ pub struct DaemonHealth {
     pub dropped_at_connect: u64,
 }
 
+pub type CaptureOpener = Box<dyn Fn() -> Result<CaptureStore, String> + Send>;
 pub type ParserFactory = Box<dyn Fn() -> Result<Box<dyn FrameParser>, String> + Send>;
 pub const PARSER_RETRY_SECONDS: u64 = 60;
 pub const MAX_PENDING: usize = 65_536;
@@ -70,6 +71,21 @@ pub struct DaemonState {
     packets: PacketHealth,
     capture: Option<CaptureStore>,
     capture_state: CaptureState,
+    capture_opener: Option<CaptureOpener>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Caller {
+    pub administrator: bool,
+    pub sid: Option<String>,
+}
+
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+        })
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -106,6 +122,60 @@ impl DaemonState {
             packets: PacketHealth::default(),
             capture: None,
             capture_state: CaptureState::default(),
+            capture_opener: None,
+        }
+    }
+
+    pub fn enable_capture(&mut self, opener: CaptureOpener) {
+        match opener() {
+            Ok(store) => self.attach_capture(store),
+            Err(reason) => self.capture_failed(reason),
+        }
+        self.capture_opener = Some(opener);
+    }
+
+    fn purge_capture(&mut self, caller: &Caller) -> Result<Value, String> {
+        if !caller.administrator {
+            return Err("capture purge needs an elevated Administrator".to_owned());
+        }
+        let Some(store) = self.capture.take() else {
+            return Err(self.capture_state.error.clone().map_or_else(
+                || "the capture store is off".to_owned(),
+                |error| format!("the capture store is not open: {error}"),
+            ));
+        };
+        let removed = store.purge().map_err(|error| error.to_string());
+        let reopened = self.capture_opener.as_ref().map(|opener| opener());
+        match reopened {
+            Some(Ok(store)) => {
+                self.capture = Some(store);
+                self.capture_state.error = None;
+            }
+            Some(Err(reason)) => self.capture_state.error = Some(reason),
+            None => {}
+        }
+        let audit = json!({
+            "action": "purge",
+            "caller": caller.sid,
+            "files_removed": removed.as_ref().ok(),
+            "error": removed.as_ref().err(),
+        });
+        let audited = self
+            .journal
+            .as_mut()
+            .map(|journal| journal.audit(unix_ms(), audit));
+        let removed = removed?;
+        Ok(json!({
+            "files_removed": removed,
+            "reopened": self.capture.is_some(),
+            "journaled": matches!(audited, Some(Ok(()))),
+        }))
+    }
+
+    pub fn command(&mut self, method: &str, caller: &Caller) -> Result<Value, String> {
+        match method {
+            "capture purge" => self.purge_capture(caller),
+            other => self.answer(other),
         }
     }
 
