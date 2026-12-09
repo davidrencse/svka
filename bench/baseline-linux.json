@@ -1,0 +1,6 @@
+{
+  "benchmark": "B-PIPE-01",
+  "source": "GitHub Actions run 48231973602 ubuntu-latest",
+  "relative_throughput": 1.28,
+  "tolerance": 0.25
+}

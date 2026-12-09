@@ -1,0 +1,6 @@
+{
+  "benchmark": "B-PIPE-01",
+  "source": "GitHub Actions run 48231973602 windows-latest",
+  "relative_throughput": 0.899,
+  "tolerance": 0.25
+}
