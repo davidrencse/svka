@@ -34,6 +34,8 @@ pub struct JournalHealth {
     pub written: u64,
     pub write_failures: u64,
     pub pruned_segments: u64,
+    #[serde(default)]
+    pub torn_tail_bytes: u64,
     pub last_error: Option<String>,
 }
 
@@ -109,6 +111,7 @@ fn entropy() -> [u8; SECRET_BYTES] {
 impl FindingJournal {
     pub fn open(directory: &Path, retention_days: Option<u32>) -> Result<Self, String> {
         let journal = Journal::open(directory).map_err(|error| error.to_string())?;
+        let torn_tail_bytes = journal.torn_tail_bytes;
         let hasher =
             NameHasher::load_or_create(directory, entropy).map_err(|error| error.to_string())?;
         let mut seen = BTreeSet::new();
@@ -132,6 +135,7 @@ impl FindingJournal {
                 directory: directory.display().to_string(),
                 retention_days: retention_days.unwrap_or(DEFAULT_RETENTION_DAYS),
                 entries_at_open: verified.entries,
+                torn_tail_bytes,
                 ..JournalHealth::default()
             },
         })

@@ -120,3 +120,37 @@ fn oversized_records_are_refused() {
     assert_eq!(next.sequence, 0);
     let _ = std::fs::remove_dir_all(&path);
 }
+
+#[test]
+fn a_torn_final_line_is_cut_and_reported() {
+    let path = directory("torn");
+    let mut journal = Journal::open(&path).expect("open");
+    journal
+        .append(START, "finding", json!({"n": 0}))
+        .expect("append");
+    journal
+        .append(START + 1, "finding", json!({"n": 1}))
+        .expect("append");
+    drop(journal);
+    let segment = path.join(segment_name(START));
+    let mut bytes = std::fs::read(&segment).expect("read");
+    bytes.extend_from_slice(b"{\"sequence\":2,\"time_unix");
+    std::fs::write(&segment, &bytes).expect("write");
+    assert!(verify(&path).is_err());
+    let mut reopened = Journal::open(&path).expect("reopen repairs the tail");
+    assert_eq!(reopened.torn_tail_bytes, 24);
+    assert_eq!(
+        reopened
+            .append(START + 2, "finding", json!({"n": 2}))
+            .expect("append")
+            .sequence,
+        2
+    );
+    assert_eq!(verify(&path).expect("verify").entries, 3);
+    let edited = std::fs::read_to_string(&segment)
+        .expect("read")
+        .replacen("\"n\":0", "\"n\":5", 1);
+    std::fs::write(&segment, edited).expect("write");
+    assert!(Journal::open(&path).is_err());
+    let _ = std::fs::remove_dir_all(&path);
+}

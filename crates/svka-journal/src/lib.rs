@@ -253,16 +253,41 @@ pub struct Journal {
     directory: PathBuf,
     next_sequence: u64,
     previous: String,
+    pub torn_tail_bytes: u64,
+}
+
+fn repair_tail(directory: &Path) -> Result<u64, JournalError> {
+    let Some(last) = segments(directory)?.pop() else {
+        return Ok(0);
+    };
+    let bytes = fs::read(&last).map_err(|error| io(&error))?;
+    if bytes.last().is_none_or(|byte| *byte == b'\n') {
+        return Ok(0);
+    }
+    let keep = bytes
+        .iter()
+        .rposition(|byte| *byte == b'\n')
+        .map_or(0, |index| index + 1);
+    let file = OpenOptions::new()
+        .write(true)
+        .open(&last)
+        .map_err(|error| io(&error))?;
+    file.set_len(u64::try_from(keep).unwrap_or(0))
+        .map_err(|error| io(&error))?;
+    file.sync_all().map_err(|error| io(&error))?;
+    Ok(u64::try_from(bytes.len() - keep).unwrap_or(u64::MAX))
 }
 
 impl Journal {
     pub fn open(directory: &Path) -> Result<Self, JournalError> {
         fs::create_dir_all(directory).map_err(|error| io(&error))?;
+        let torn_tail_bytes = repair_tail(directory)?;
         let verified = verify(directory)?;
         Ok(Self {
             directory: directory.to_path_buf(),
             next_sequence: verified.last_sequence.map_or(0, |sequence| sequence + 1),
             previous: verified.last_hash.unwrap_or_else(|| GENESIS.to_owned()),
+            torn_tail_bytes,
         })
     }
 
