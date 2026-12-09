@@ -123,7 +123,10 @@ pub fn sources() -> (Option<ChangeWatcher>, Option<EventTrace>, Vec<Limitation>)
         Err(error) if error.needs_elevation => {
             limitations.push(Limitation {
                 source: "event_trace",
-                reason: "per-process connection, DNS, and process events need administrator rights or Performance Log Users membership; sockets are still seen by polling".to_owned(),
+                reason: format!(
+                    "per-process connection, DNS, and process events were refused ({} failed with Windows error {}) and need administrator rights; sockets are still seen by polling",
+                    error.stage, error.code
+                ),
             });
             None
         }

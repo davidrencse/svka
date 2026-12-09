@@ -146,6 +146,33 @@ fn recovery() -> (Value, Value, (bool, String), Value, u32, u32) {
     )
 }
 
+fn full_visibility(installed: &Installed, capture: &Path) -> Value {
+    let (ok, text) = run(&installed.collector, &["uninstall"]);
+    assert!(ok, "collector uninstall: {text}");
+    let (ok, text) = run(
+        &installed.collector,
+        &["install", "--full-visibility", "--demand"],
+    );
+    assert!(ok, "full visibility install: {text}");
+    let configuration = sc(&["qc", COLLECTOR_SERVICE]);
+    let _ = sc(&["start", COLLECTOR_SERVICE]);
+    let elevated = wait_for(
+        "the daemon reconnecting to a full visibility collector",
+        Duration::from_mins(2),
+        |value| {
+            value["health"]["collector_connected"] == true
+                && value["health"]["collector"]["account"] == "S-1-5-18"
+        },
+    );
+    std::fs::write(
+        capture.join("services-full-visibility.json"),
+        serde_json::to_string_pretty(&json!({"configuration": configuration, "status": elevated}))
+            .expect("report"),
+    )
+    .expect("write report");
+    elevated
+}
+
 #[test]
 fn services_install_stream_recover_and_refuse_other_clients_on_ci_runners() {
     if !on_ci() {
@@ -215,6 +242,13 @@ fn services_install_stream_recover_and_refuse_other_clients_on_ci_runners() {
     assert!(killed.0, "{report}");
     assert_ne!(second_pid, third_pid, "{report}");
 
+    let elevated = full_visibility(&installed, &capture);
+    assert!(
+        elevated["limitations"]
+            .as_array()
+            .is_some_and(|list| list.iter().all(|item| item["source"] != "event_trace")),
+        "full visibility collector still lacks the event trace: {elevated}"
+    );
     drop(installed);
     let gone = status();
     assert!(
