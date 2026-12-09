@@ -40,7 +40,7 @@ commands:
   monitor           stream changes to interfaces, routes, neighbors, and sockets as JSON Lines
   events FILE       check a recorded monitor stream and summarize what changed
   flows FILE        connections rebuilt from a recorded monitor stream, with owning process and name
-  mitm FILE [GW..]  ARP, DHCP, IPv6 router, and redirect manipulation indicators in a pcap or pcapng capture
+  mitm FILE [GW..] [dns=ADDR..]  ARP, DHCP, IPv6 router, redirect, DNS spoofing, and resolver bypass indicators in a pcap or pcapng capture; dns= names the resolvers the network hands out
   roots [PREVIOUS]  trust anchors in the Windows root stores checked against the Microsoft root list and an earlier roots --json output
   journal verify DIR  check the hash chain of an svkad journal directory
   journal purge DIR   delete the journal segments and the name hashing secret in DIR

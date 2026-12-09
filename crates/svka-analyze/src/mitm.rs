@@ -11,6 +11,7 @@ use crate::gateway::{
 };
 use crate::ndp::{NdpFinding, NdpWatch};
 use crate::proxy::{ProxyFinding, ProxyWatch};
+use crate::resolver::{Protocol, ResolverContact, ResolverFinding, ResolverWatch};
 use crate::route::{RouteFinding, RouteWatch};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,6 +39,8 @@ pub struct MitmReport {
     pub dns: Vec<DnsFinding>,
     #[serde(default)]
     pub proxies: Vec<ProxyFinding>,
+    #[serde(default)]
+    pub resolvers: Vec<ResolverFinding>,
     pub counters: MitmCounters,
 }
 
@@ -52,6 +55,7 @@ impl MitmReport {
             && self.routes.is_empty()
             && self.dns.is_empty()
             && self.proxies.is_empty()
+            && self.resolvers.is_empty()
     }
 }
 
@@ -64,7 +68,42 @@ pub struct MitmEngine {
     pub routes: RouteWatch,
     pub dns: DnsWatch,
     pub proxy: ProxyWatch,
+    pub resolvers: ResolverWatch,
     counters: MitmCounters,
+}
+
+fn resolver_contact(frame: &Frame, at_ms: u64) -> Option<ResolverContact> {
+    let (remote, transport) = match &frame.network {
+        Network::Ipv4 { header, transport } => (IpAddr::V4(header.destination), transport),
+        Network::Ipv6 { header, transport } => (IpAddr::V6(header.destination), transport),
+        _ => return None,
+    };
+    let (protocol, remote_port) = match transport {
+        Transport::Udp {
+            destination_port,
+            application,
+            ..
+        } => {
+            let query = matches!(application.as_deref(), Some(Application::Dns(message)) if !message.response);
+            if !(query && *destination_port == 53 || *destination_port == 853) {
+                return None;
+            }
+            (Protocol::Udp, *destination_port)
+        }
+        Transport::Tcp {
+            destination_port,
+            flags,
+            ..
+        } if flags & 0x12 == 0x02 => (Protocol::Tcp, *destination_port),
+        _ => return None,
+    };
+    Some(ResolverContact {
+        pid: None,
+        remote,
+        remote_port,
+        protocol,
+        at_ms,
+    })
 }
 
 fn dns(frame: &Frame) -> Option<(IpAddr, IpAddr, u16, u16, &DnsMessage)> {
@@ -120,12 +159,16 @@ impl MitmEngine {
             routes: RouteWatch::default(),
             dns: DnsWatch::new(),
             proxy: ProxyWatch::new(),
+            resolvers: ResolverWatch::new(),
             counters: MitmCounters::default(),
         }
     }
 
     pub fn observe_frame(&mut self, interface: u32, profile: &str, frame: &Frame, at_ms: u64) {
         self.counters.frames += 1;
+        if let Some(contact) = resolver_contact(frame, at_ms) {
+            self.resolvers.observe(&contact);
+        }
         if let Some((source, destination, source_port, destination_port, message)) = dns(frame) {
             self.counters.dns += 1;
             self.dns.observe_message(
@@ -157,7 +200,18 @@ impl MitmEngine {
                                 self.arp.protect(interface, *router);
                             }
                         }
+                        let flagged = self.dhcp.findings().len();
                         self.dhcp.observe(profile, frame.source_mac, message, at_ms);
+                        if message.message_type == Some(5) && self.dhcp.findings().len() == flagged
+                        {
+                            let servers: Vec<IpAddr> = message
+                                .dns_servers
+                                .iter()
+                                .copied()
+                                .map(IpAddr::V4)
+                                .collect();
+                            self.resolvers.add_configured(interface, &servers);
+                        }
                     }
                     _ => self.counters.ignored += 1,
                 },
@@ -250,6 +304,7 @@ impl MitmEngine {
             routes: self.routes.findings(),
             dns: self.dns.findings(),
             proxies: self.proxy.findings(),
+            resolvers: self.resolvers.findings(),
             counters: self.counters.clone(),
         }
     }

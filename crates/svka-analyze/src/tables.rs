@@ -7,6 +7,7 @@ use svka_parse::Mac;
 
 use crate::gateway::GatewayIdentity;
 use crate::mitm::{MitmEngine, MitmReport};
+use crate::resolver::{Protocol, ResolverContact};
 use crate::route::RouteEntry;
 
 const MAX_NEIGHBORS: usize = 16_384;
@@ -39,7 +40,7 @@ fn address(fields: &Map<String, Value>, name: &str) -> Option<IpAddr> {
 
 #[derive(Default)]
 pub struct TableMitm {
-    engine: MitmEngine,
+    pub engine: MitmEngine,
     neighbors: BTreeMap<(u32, IpAddr), Mac>,
     default_routes: BTreeMap<String, (u32, IpAddr)>,
     adapters: BTreeMap<u32, String>,
@@ -94,6 +95,7 @@ impl TableMitm {
             EventKind::Link => self.link(event),
             EventKind::FirewallRuleset => self.interface_profile(event),
             EventKind::Dns => self.dns(event, at_ms),
+            EventKind::SocketLifecycle => self.connection(event, at_ms),
             EventKind::ProxyConfig => {
                 if event.operation != Some(EventOperation::Delete)
                     && event.payload.get("table").and_then(Value::as_str) == Some("proxy")
@@ -185,6 +187,33 @@ impl TableMitm {
         self.engine.dns.observe_answer(name, &addresses, at_ms);
     }
 
+    fn connection(&mut self, event: &NetworkEvent, at_ms: u64) {
+        let payload = &event.payload;
+        if payload.get("action").and_then(Value::as_str) != Some("connect") {
+            return;
+        }
+        let (Some(remote), Some(port)) = (
+            address(payload, "remote_address"),
+            payload
+                .get("remote_port")
+                .and_then(Value::as_u64)
+                .and_then(|port| u16::try_from(port).ok()),
+        ) else {
+            return;
+        };
+        let pid = payload
+            .get("pid")
+            .and_then(Value::as_u64)
+            .and_then(|pid| u32::try_from(pid).ok());
+        self.engine.resolvers.observe(&ResolverContact {
+            pid,
+            remote,
+            remote_port: port,
+            protocol: Protocol::Tcp,
+            at_ms,
+        });
+    }
+
     fn link(&mut self, event: &NetworkEvent) {
         let Some(fields) = row(event) else {
             return;
@@ -192,6 +221,15 @@ impl TableMitm {
         let Some(index) = interface(fields) else {
             return;
         };
+        if event.operation == Some(EventOperation::Delete) {
+            self.engine.resolvers.forget_interface(index);
+        } else if let Some(servers) = fields.get("dns_servers").and_then(Value::as_array) {
+            let servers: Vec<IpAddr> = servers
+                .iter()
+                .filter_map(|server| server.as_str()?.parse().ok())
+                .collect();
+            self.engine.resolvers.configured(index, &servers);
+        }
         if let Some(adapter) = fields.get("adapter_name").and_then(Value::as_str)
             && (self.adapters.contains_key(&index) || self.adapters.len() < MAX_ROUTES)
         {

@@ -255,3 +255,49 @@ fn s_malformed_01_damaged_captures_keep_partial_results() {
         .expect("run svka");
     assert_eq!(output.status.code(), Some(65));
 }
+
+fn dns_query(destination: [u8; 4]) -> Vec<u8> {
+    let mut message = vec![0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0];
+    for label in ["www", "example", "com"] {
+        message.push(u8::try_from(label.len()).expect("label"));
+        message.extend_from_slice(label.as_bytes());
+    }
+    message.extend_from_slice(&[0, 0, 1, 0, 1]);
+    ethernet(
+        HOST,
+        GATEWAY,
+        0x0800,
+        &ipv4(17, HOST_IP, destination, &udp(53_000, 53, &message)),
+    )
+}
+
+#[test]
+fn s_dns_resolver_01_queries_to_a_resolver_the_network_did_not_hand_out() {
+    let mut packets = baseline();
+    packets.push((20_000, dns_query(GATEWAY_IP)));
+    packets.push((20_100, dns_query([203, 0, 113, 53])));
+    let path = capture("resolver", &packets);
+    let gateway = format!("dns={}", std::net::Ipv4Addr::from(GATEWAY_IP));
+    let output = Command::new(env!("CARGO_BIN_EXE_svka"))
+        .args(["mitm", path.to_str().expect("path"), &gateway, "--json"])
+        .output()
+        .expect("run svka");
+    let report: Value = serde_json::from_slice(&output.stdout).expect("json");
+    let resolvers = report["report"]["resolvers"].as_array().expect("resolvers");
+    assert_eq!(resolvers.len(), 1, "{report}");
+    assert_eq!(resolvers[0]["resolver"], "203.0.113.53");
+    assert_eq!(resolvers[0]["transport"], "do53");
+    let (_, learned) = run(&path);
+    assert_eq!(
+        learned["report"]["resolvers"].as_array().map(Vec::len),
+        Some(1),
+        "{learned}"
+    );
+    let bare = capture("resolver-bare", &[(1_000, dns_query([203, 0, 113, 53]))]);
+    let (_, unconfigured) = run(&bare);
+    assert!(
+        unconfigured["report"]["resolvers"]
+            .as_array()
+            .is_none_or(Vec::is_empty)
+    );
+}

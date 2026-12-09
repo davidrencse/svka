@@ -259,3 +259,94 @@ fn findings_are_keyed_by_the_network_profile_when_it_is_known() {
     let report = mitm.report();
     assert_eq!(report.gateway[0].profile, "network:HomeNet");
 }
+
+fn adapter_with_dns(servers: &[&str]) -> Value {
+    json!({"if_index": 12, "luid": 99, "adapter_name": "{abcd}", "oper_status": 1, "dns_servers": servers})
+}
+
+fn connect(stream: &mut Stream, pid: u32, remote: &str, port: u16) {
+    use svka_collect_windows::{ConnectionAction, ConnectionEvent, Family, TraceEvent};
+    stream.clock_ms += 100;
+    let time = timestamp("boot", stream.clock_ms, 0);
+    let event = TraceEvent::Connection(ConnectionEvent {
+        action: ConnectionAction::Connect,
+        pid,
+        family: Family::Ipv4,
+        local_address: "192.168.7.20".parse().expect("address"),
+        local_port: 50_000,
+        remote_address: remote.parse().expect("address"),
+        remote_port: port,
+        observed_100ns: 0,
+    });
+    stream.events.push(stream.sequencer.trace(time, &event));
+}
+
+#[test]
+fn s_dns_resolver_01_a_process_querying_an_unconfigured_resolver_directly() {
+    let mut stream = Stream::new();
+    stream.baseline(Table::Adapters, &[adapter_with_dns(&["192.168.7.1"])]);
+    connect(&mut stream, 900, "192.168.7.1", 53);
+    connect(&mut stream, 4242, "203.0.113.53", 53);
+    connect(&mut stream, 4242, "203.0.113.53", 53);
+    connect(&mut stream, 5150, "1.1.1.1", 443);
+    connect(&mut stream, 5150, "203.0.113.80", 443);
+    let mitm = replay(&stream);
+    let report = mitm.report();
+    assert_eq!(report.resolvers.len(), 2, "{:?}", report.resolvers);
+    let direct = report
+        .resolvers
+        .iter()
+        .find(|finding| finding.resolver.to_string() == "203.0.113.53")
+        .expect("direct");
+    assert_eq!(direct.pids.iter().copied().collect::<Vec<_>>(), vec![4242]);
+    assert_eq!(direct.contacts, 2);
+    assert_eq!(direct.evidence_class, "suspected");
+    assert_eq!(direct.confidence, Confidence::Medium);
+    let encrypted = report
+        .resolvers
+        .iter()
+        .find(|finding| finding.resolver.to_string() == "1.1.1.1")
+        .expect("doh");
+    assert_eq!(
+        serde_json::to_value(encrypted.transport).expect("json"),
+        "doh"
+    );
+
+    let mut enforced = TableMitm::new();
+    enforced
+        .engine
+        .resolvers
+        .enforce(vec![svka_analyze::resolver::ApprovedResolver {
+            address: "1.1.1.1".parse().expect("address"),
+            transports: [svka_analyze::resolver::DnsTransport::Doh]
+                .into_iter()
+                .collect(),
+        }]);
+    for event in &stream.events {
+        enforced.apply(event);
+    }
+    let report = enforced.report();
+    assert_eq!(report.resolvers.len(), 2, "{:?}", report.resolvers);
+    assert!(
+        report
+            .resolvers
+            .iter()
+            .all(|finding| finding.evidence_class == "confirmed_violation"
+                && finding.confidence == Confidence::High)
+    );
+    assert!(
+        report
+            .resolvers
+            .iter()
+            .any(|finding| finding.resolver.to_string() == "192.168.7.1")
+    );
+}
+
+#[test]
+fn without_configured_servers_resolver_use_is_not_judged() {
+    let mut stream = Stream::new();
+    connect(&mut stream, 4242, "203.0.113.53", 53);
+    let mitm = replay(&stream);
+    assert!(mitm.report().resolvers.is_empty());
+    assert_eq!(mitm.engine.resolvers.unevaluated, 1);
+}

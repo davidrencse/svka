@@ -76,6 +76,23 @@ fn render_dhcp(report: &MitmReport, out: &mut String) {
 }
 
 fn render_tail(report: &MitmReport, out: &mut String) {
+    for finding in &report.resolvers {
+        let pids: Vec<String> = finding.pids.iter().map(ToString::to_string).collect();
+        let _ = writeln!(
+            out,
+            "{} {} {} confidence: {} ({} contacts{})",
+            finding.detection_id,
+            finding.evidence_class,
+            level(finding.confidence),
+            finding.reason,
+            finding.contacts,
+            if pids.is_empty() {
+                String::new()
+            } else {
+                format!(", processes {}", pids.join(" "))
+            }
+        );
+    }
     for finding in &report.dns {
         let _ = writeln!(
             out,
@@ -202,7 +219,16 @@ pub fn command(arguments: &[String], json: bool) -> ExitCode {
         return ExitCode::from(64);
     };
     let mut protected = Vec::new();
+    let mut resolvers = Vec::new();
     for text in &arguments[1..] {
+        if let Some(resolver) = text.strip_prefix("dns=") {
+            let Ok(address) = resolver.parse::<std::net::IpAddr>() else {
+                eprintln!("{resolver} is not a resolver address");
+                return ExitCode::from(64);
+            };
+            resolvers.push(address);
+            continue;
+        }
         let Ok(address) = text.parse::<Ipv4Addr>() else {
             eprintln!("{text} is not an IPv4 gateway address");
             return ExitCode::from(64);
@@ -236,6 +262,7 @@ pub fn command(arguments: &[String], json: bool) -> ExitCode {
         }
     };
     let mut engine = MitmEngine::default();
+    engine.resolvers.configured(0, &resolvers);
     let mut frames = 0u64;
     let mut failures: BTreeMap<ParseError, u64> = BTreeMap::new();
     let mut file_error = None;
