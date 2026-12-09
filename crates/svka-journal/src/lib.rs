@@ -1,6 +1,6 @@
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 
 use hmac::{Hmac, Mac};
@@ -148,55 +148,105 @@ pub fn verify(directory: &Path) -> Result<Verification, JournalError> {
     visit(directory, |_| {})
 }
 
+type Chain = Option<(u64, String)>;
+
+fn verify_segment(
+    mut reader: impl BufRead,
+    segment: &str,
+    previous: &mut Chain,
+    entries: &mut u64,
+    each: &mut impl FnMut(&Entry),
+) -> Result<(), JournalError> {
+    let limit = MAX_RECORD_BYTES * 2;
+    let mut buffer = Vec::new();
+    let mut index = 0usize;
+    loop {
+        buffer.clear();
+        index += 1;
+        let corrupt = |reason: String| JournalError::Corrupt {
+            segment: segment.to_owned(),
+            line: index,
+            reason,
+        };
+        let read = (&mut reader)
+            .take(u64::try_from(limit + 1).unwrap_or(u64::MAX))
+            .read_until(b'\n', &mut buffer)
+            .map_err(|error| corrupt(error.to_string()))?;
+        if read == 0 {
+            return Ok(());
+        }
+        if buffer.len() > limit {
+            return Err(corrupt("line too long".to_owned()));
+        }
+        let line = std::str::from_utf8(&buffer).map_err(|error| corrupt(error.to_string()))?;
+        let entry: Entry =
+            serde_json::from_str(line.trim_end()).map_err(|error| corrupt(error.to_string()))?;
+        let expected = digest(
+            entry.sequence,
+            entry.time_unix_ms,
+            &entry.category,
+            &entry.record,
+            &entry.previous,
+        );
+        if expected != entry.hash {
+            return Err(corrupt("hash does not match the record".to_owned()));
+        }
+        if let Some((sequence, hash)) = &*previous
+            && (entry.previous != *hash || Some(entry.sequence) != sequence.checked_add(1))
+        {
+            return Err(corrupt(format!(
+                "chain broken after sequence {sequence}: record {} names previous {}",
+                entry.sequence, entry.previous
+            )));
+        }
+        each(&entry);
+        *previous = Some((entry.sequence, entry.hash.clone()));
+        *entries += 1;
+    }
+}
+
+fn finish(mut result: Verification, previous: Chain) -> Verification {
+    if let Some((sequence, hash)) = previous {
+        result.last_sequence = Some(sequence);
+        result.last_hash = Some(hash);
+    }
+    result
+}
+
+pub fn verify_bytes(bytes: &[u8]) -> Result<Verification, JournalError> {
+    let mut previous = None;
+    let mut result = Verification {
+        segments: 1,
+        ..Verification::default()
+    };
+    verify_segment(
+        bytes,
+        "input",
+        &mut previous,
+        &mut result.entries,
+        &mut |_| {},
+    )?;
+    Ok(finish(result, previous))
+}
+
 pub fn visit(directory: &Path, mut each: impl FnMut(&Entry)) -> Result<Verification, JournalError> {
     let mut result = Verification::default();
-    let mut previous: Option<(u64, String)> = None;
+    let mut previous = None;
     for path in segments(directory)? {
         let segment = path
             .file_name()
             .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
         let reader = BufReader::new(File::open(&path).map_err(|error| io(&error))?);
         result.segments += 1;
-        for (index, line) in reader.lines().enumerate() {
-            let corrupt = |reason: String| JournalError::Corrupt {
-                segment: segment.clone(),
-                line: index + 1,
-                reason,
-            };
-            let line = line.map_err(|error| corrupt(error.to_string()))?;
-            if line.len() > MAX_RECORD_BYTES * 2 {
-                return Err(corrupt("line too long".to_owned()));
-            }
-            let entry: Entry =
-                serde_json::from_str(&line).map_err(|error| corrupt(error.to_string()))?;
-            let expected = digest(
-                entry.sequence,
-                entry.time_unix_ms,
-                &entry.category,
-                &entry.record,
-                &entry.previous,
-            );
-            if expected != entry.hash {
-                return Err(corrupt("hash does not match the record".to_owned()));
-            }
-            if let Some((sequence, hash)) = &previous
-                && (entry.previous != *hash || entry.sequence != sequence + 1)
-            {
-                return Err(corrupt(format!(
-                    "chain broken after sequence {sequence}: record {} names previous {}",
-                    entry.sequence, entry.previous
-                )));
-            }
-            each(&entry);
-            previous = Some((entry.sequence, entry.hash.clone()));
-            result.entries += 1;
-        }
+        verify_segment(
+            reader,
+            &segment,
+            &mut previous,
+            &mut result.entries,
+            &mut each,
+        )?;
     }
-    if let Some((sequence, hash)) = previous {
-        result.last_sequence = Some(sequence);
-        result.last_hash = Some(hash);
-    }
-    Ok(result)
+    Ok(finish(result, previous))
 }
 
 pub struct Journal {

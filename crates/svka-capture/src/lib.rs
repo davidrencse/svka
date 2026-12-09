@@ -245,17 +245,34 @@ fn decode(plain: &[u8]) -> Option<Packet> {
 fn read_segment(
     cipher: &XChaCha20Poly1305,
     path: &Path,
-    mut each: impl FnMut(Packet),
+    each: impl FnMut(Packet),
 ) -> Result<SegmentInfo, CaptureError> {
     let name = path
         .file_name()
         .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+    let bytes = fs::metadata(path).map_err(|error| io(&error))?.len();
+    let reader = BufReader::new(File::open(path).map_err(|error| io(&error))?);
+    let mut info = decode_records(cipher, reader, &name, each)?;
+    info.bytes = bytes;
+    Ok(info)
+}
+
+pub fn decode_segment(key: &[u8; 32], bytes: &[u8]) -> Result<u64, CaptureError> {
+    let cipher = XChaCha20Poly1305::new(key.into());
+    decode_records(&cipher, bytes, "input", |_| {}).map(|info| info.packets)
+}
+
+fn decode_records(
+    cipher: &XChaCha20Poly1305,
+    mut reader: impl Read,
+    name: &str,
+    mut each: impl FnMut(Packet),
+) -> Result<SegmentInfo, CaptureError> {
+    let name = name.to_owned();
     let corrupt = |reason: &str| CaptureError::Corrupt {
         segment: name.clone(),
         reason: reason.to_owned(),
     };
-    let bytes = fs::metadata(path).map_err(|error| io(&error))?.len();
-    let mut reader = BufReader::new(File::open(path).map_err(|error| io(&error))?);
     let mut header = [0u8; 16];
     reader
         .read_exact(&mut header)
@@ -266,7 +283,7 @@ fn read_segment(
     let number = u64::from_le_bytes(header[8..].try_into().map_err(|_| corrupt("header"))?);
     let mut info = SegmentInfo {
         name: name.clone(),
-        bytes,
+        bytes: 0,
         packets: 0,
         first_ns: u64::MAX,
         last_ns: 0,
