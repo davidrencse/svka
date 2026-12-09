@@ -146,6 +146,82 @@ fn recovery() -> (Value, Value, (bool, String), Value, u32, u32) {
     )
 }
 
+fn sample(pid: u32) -> (u64, f64) {
+    let script = format!(
+        "$p = Get-Process -Id {pid}; \"$($p.WorkingSet64) $($p.TotalProcessorTime.TotalSeconds)\""
+    );
+    let (_, text) = run(
+        Path::new("powershell.exe"),
+        &["-NoProfile", "-NonInteractive", "-Command", &script],
+    );
+    let mut parts = text.split_whitespace();
+    let memory = parts
+        .next()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0);
+    let cpu = parts
+        .next()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0.0);
+    (memory, cpu)
+}
+
+fn window(pids: [u32; 2], seconds: u64, load: bool) -> Value {
+    let before = pids.map(sample);
+    let started = Instant::now();
+    let mut peaks = [before[0].0, before[1].0];
+    if load {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listener");
+        let address = listener.local_addr().expect("address");
+        std::thread::spawn(move || {
+            let mut held = Vec::new();
+            for stream in listener.incoming().flatten() {
+                held.push(stream);
+                if held.len() > 400 {
+                    held.remove(0);
+                }
+            }
+        });
+        let mut open: std::collections::VecDeque<std::net::TcpStream> =
+            std::collections::VecDeque::new();
+        for _ in 0..300 {
+            if let Ok(stream) = std::net::TcpStream::connect(address) {
+                open.push_back(stream);
+            }
+        }
+        while started.elapsed() < Duration::from_secs(seconds) {
+            open.pop_front();
+            if let Ok(stream) = std::net::TcpStream::connect(address) {
+                open.push_back(stream);
+            }
+            std::thread::sleep(Duration::from_millis(33));
+            if started.elapsed().as_millis() % 2000 < 40 {
+                for (index, pid) in pids.iter().enumerate() {
+                    peaks[index] = peaks[index].max(sample(*pid).0);
+                }
+            }
+        }
+    } else {
+        std::thread::sleep(Duration::from_secs(seconds));
+    }
+    let after = pids.map(sample);
+    let elapsed = started.elapsed().as_secs_f64();
+    let names = ["svka-collectord", "svkad"];
+    let mut report = serde_json::Map::new();
+    for index in 0..2 {
+        peaks[index] = peaks[index].max(after[index].0);
+        report.insert(
+            names[index].to_owned(),
+            json!({
+                "cpu_percent_of_one_core": ((after[index].1 - before[index].1) / elapsed * 100.0 * 1000.0).round() / 1000.0,
+                "working_set_mib_end": after[index].0 / 1_048_576,
+                "working_set_mib_peak": peaks[index] / 1_048_576,
+            }),
+        );
+    }
+    Value::Object(report)
+}
+
 fn full_visibility(installed: &Installed, capture: &Path) -> Value {
     let (ok, text) = run(&installed.collector, &["uninstall"]);
     assert!(ok, "collector uninstall: {text}");
@@ -164,6 +240,24 @@ fn full_visibility(installed: &Installed, capture: &Path) -> Value {
                 && value["health"]["collector"]["account"] == "S-1-5-18"
         },
     );
+    let pids = [
+        service_pid(COLLECTOR_SERVICE).expect("collector pid"),
+        service_pid(DAEMON_SERVICE).expect("daemon pid"),
+    ];
+    let idle = window(pids, 20, false);
+    let browse = window(pids, 20, true);
+    let after_load = status().unwrap_or(Value::Null);
+    std::fs::write(
+        capture.join("services-resources.json"),
+        serde_json::to_string_pretty(&json!({
+            "benchmark": "B-E2E-01 on a GitHub hosted runner, not reference hardware",
+            "idle": idle,
+            "loopback_browse_like": browse,
+            "status_after_load": after_load,
+        }))
+        .expect("resources"),
+    )
+    .expect("write resources");
     std::fs::write(
         capture.join("services-full-visibility.json"),
         serde_json::to_string_pretty(&json!({"configuration": configuration, "status": elevated}))
