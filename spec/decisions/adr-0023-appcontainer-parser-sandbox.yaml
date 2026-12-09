@@ -1,0 +1,30 @@
+id: ADR-0023
+title: AppContainer child process for parsing hostile packet and application data
+status: proposed
+date: 2026-12-09
+context: security.yaml requires decrypted application data to be parsed only in a sandboxed parser process and architecture.yaml asks for an AppContainer evaluation at M3. svka-parse is memory safe and fuzzed, but a parser bug still runs with the rights of its host process, and svkad holds the journal secret, baselines, and the capture data key.
+evaluation:
+  harness: crates/svka-daemon/src/ffi_sandbox.rs starts crates/svka-daemon/src/bin/svka-parsed.rs through CreateProcessW with PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES naming an AppContainer profile with no capabilities and PROC_THREAD_ATTRIBUTE_HANDLE_LIST limited to two anonymous pipe ends; the worker reads length prefixed frames on standard input and writes one result line per frame
+  test: crates/svka-daemon/tests/sandbox.rs on GitHub windows-latest runners, debug build
+  run: 48336519325
+  isolation:
+    - {probe: read a file in a directory private to the runner account, result: denied with error 5}
+    - {probe: create a file in that directory, result: denied with error 5}
+    - {probe: list the user profile directory, result: denied with error 5}
+    - {probe: TCP connect to a listening socket on 127.0.0.1, result: no connection within 3 s, loopback is blocked for AppContainer processes without a loopback exemption}
+  throughput_frames_per_second: {in_process: 219048, plain_child_process: 187299, appcontainer_child_process: 172287}
+  correctness: the AppContainer worker returned the same 50000 result lines as the plain child process
+  setup_cost: the worker executable needs read and execute for the AppContainer SID, granted on its directory; the profile is created with CreateAppContainerProfile and removed with DeleteAppContainerProfile
+decision_proposed:
+  - Parse decrypted application data from C-DECRYPT at M4 only in an svka-parsed worker inside a capability free AppContainer, as security.yaml already requires.
+  - Parse frames from the optional Npcap helper of M3-T1 in the same worker before results reach svkad, since those frames come from the network and the measured cost is about 21 percent of in-process throughput in a debug build.
+  - Keep parsing of collector table rows and ETW events in svkad; they come from the operating system rather than the network.
+  - Install grants the AppContainer SID read and execute on the install directory only; the worker gets no file, registry, or network capability.
+alternatives:
+  - {option: Parse in svkad, rejected_because: a parser defect would expose the journal secret, baselines, and capture key held by svkad}
+  - {option: Low integrity or restricted token child without AppContainer, rejected_because: weaker object namespace and network isolation than AppContainer and no measured benefit}
+  - {option: Wasm runtime in process, rejected_because: adds a large runtime dependency and still shares the address space of svkad}
+open_questions:
+  - Throughput with a release build and batched result framing at Npcap rates
+  - Whether a job object with a memory limit and active process limit of one should wrap the worker
+reconsider_when: The measured release build cost exceeds the B-PIPE budget, or Windows changes AppContainer loopback or file access defaults.
