@@ -196,7 +196,11 @@ pub struct StreamFold {
     pub process_starts: u64,
     pub process_exits: u64,
     pub problems: Vec<StreamProblem>,
+    pub problems_truncated: u64,
+    previous: Option<(u64, BootId, u64)>,
 }
+
+pub const MAX_PROBLEMS: usize = 1024;
 
 fn decode(event: &NetworkEvent) -> Result<RowChange, StreamProblem> {
     let change: RowChange =
@@ -214,28 +218,32 @@ fn decode(event: &NetworkEvent) -> Result<RowChange, StreamProblem> {
     Ok(change)
 }
 
-#[must_use]
-pub fn fold(events: &[NetworkEvent]) -> StreamFold {
-    let mut result = StreamFold::default();
-    let mut previous: Option<&NetworkEvent> = None;
-    for event in events {
+impl StreamFold {
+    fn problem(&mut self, problem: StreamProblem) {
+        if self.problems.len() < MAX_PROBLEMS {
+            self.problems.push(problem);
+        } else {
+            self.problems_truncated = self.problems_truncated.saturating_add(1);
+        }
+    }
+
+    pub fn push(&mut self, event: &NetworkEvent) {
+        let result = self;
         result.events = result.events.saturating_add(1);
-        if let Some(before) = previous {
-            if event.sequence <= before.sequence {
-                result.problems.push(StreamProblem::SequenceNotIncreasing {
+        if let Some((sequence, boot_id, monotonic_ns)) = result.previous {
+            if event.sequence <= sequence {
+                result.problem(StreamProblem::SequenceNotIncreasing {
                     sequence: event.sequence,
-                    previous: before.sequence,
+                    previous: sequence,
                 });
             }
-            if event.time.boot_id == before.time.boot_id
-                && event.time.monotonic_ns < before.time.monotonic_ns
-            {
-                result.problems.push(StreamProblem::ClockWentBack {
+            if event.time.boot_id == boot_id && event.time.monotonic_ns < monotonic_ns {
+                result.problem(StreamProblem::ClockWentBack {
                     sequence: event.sequence,
                 });
             }
         }
-        previous = Some(event);
+        result.previous = Some((event.sequence, event.time.boot_id, event.time.monotonic_ns));
         if matches!(
             event.kind,
             EventKind::SocketLifecycle
@@ -256,12 +264,12 @@ pub fn fold(events: &[NetworkEvent]) -> StreamFold {
             };
             match decoded {
                 Ok(counter) => *counter = counter.saturating_add(1),
-                Err(error) => result.problems.push(StreamProblem::Undecodable {
+                Err(error) => result.problem(StreamProblem::Undecodable {
                     sequence: event.sequence,
                     reason: error.to_string(),
                 }),
             }
-            continue;
+            return;
         }
         if event.kind == EventKind::ResyncRequired {
             if let Some(table) = event
@@ -272,21 +280,21 @@ pub fn fold(events: &[NetworkEvent]) -> StreamFold {
                 let counts = result.counts.entry(table).or_default();
                 counts.resyncs = counts.resyncs.saturating_add(1);
             }
-            continue;
+            return;
         }
         let change = match decode(event) {
             Ok(change) => change,
             Err(problem) => {
-                result.problems.push(problem);
-                continue;
+                result.problem(problem);
+                return;
             }
         };
         if let Err(error) = result.state.apply(&change) {
-            result.problems.push(StreamProblem::Fold {
+            result.problem(StreamProblem::Fold {
                 sequence: event.sequence,
                 reason: error.to_string(),
             });
-            continue;
+            return;
         }
         let counts = result.counts.entry(change.table).or_default();
         let counter = match change.change {
@@ -296,6 +304,14 @@ pub fn fold(events: &[NetworkEvent]) -> StreamFold {
             ChangeKind::Removed => &mut counts.removed,
         };
         *counter = counter.saturating_add(1);
+    }
+}
+
+#[must_use]
+pub fn fold(events: &[NetworkEvent]) -> StreamFold {
+    let mut result = StreamFold::default();
+    for event in events {
+        result.push(event);
     }
     result
 }
