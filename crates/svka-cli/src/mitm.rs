@@ -125,6 +125,20 @@ pub fn render(report: &MitmReport, frames: u64, failures: &BTreeMap<ParseError, 
             );
         }
     }
+    for finding in &report.routes {
+        for change in &finding.changes {
+            let _ = writeln!(
+                out,
+                "{} suspected: {} traffic now leaves interface {} via {} instead of interface {} via {}",
+                finding.detection_id,
+                finding.class,
+                change.after.interface,
+                change.after.next_hop,
+                change.before.interface,
+                change.before.next_hop
+            );
+        }
+    }
     for finding in &report.redirects {
         let redirect = &finding.redirect;
         let _ = writeln!(

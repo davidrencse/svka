@@ -7,6 +7,7 @@ use svka_parse::Mac;
 
 use crate::gateway::GatewayIdentity;
 use crate::mitm::{MitmEngine, MitmReport};
+use crate::route::RouteEntry;
 
 const MAX_NEIGHBORS: usize = 16_384;
 const MAX_ROUTES: usize = 1_024;
@@ -128,6 +129,11 @@ impl TableMitm {
                 .get("oper_status")
                 .and_then(Value::as_i64)
                 .is_some_and(|status| status != 1);
+        if down || event.operation == Some(EventOperation::Add) {
+            self.engine
+                .routes
+                .link_changed(event.time.monotonic_ns / 1_000_000);
+        }
         if down {
             self.engine.gateway.link_down(&profile_for(index), index);
         }
@@ -138,26 +144,58 @@ impl TableMitm {
             self.ignored_rows += 1;
             return;
         };
-        let default = fields.get("prefix_length").and_then(Value::as_u64) == Some(0);
-        let Some(next_hop) = address(fields, "next_hop") else {
-            return;
+        let deleted = event.operation == Some(EventOperation::Delete);
+        let route_key = event.payload.get("key").map_or_else(
+            || Value::Object(fields.clone()).to_string(),
+            Value::to_string,
+        );
+        let entry = if deleted {
+            None
+        } else {
+            let destination = address(fields, "destination");
+            let next_hop = address(fields, "next_hop");
+            let prefix_length = fields
+                .get("prefix_length")
+                .and_then(Value::as_u64)
+                .and_then(|value| u8::try_from(value).ok());
+            let metric = fields
+                .get("metric")
+                .and_then(Value::as_u64)
+                .and_then(|value| u32::try_from(value).ok())
+                .unwrap_or(u32::MAX);
+            let (Some(index), Some(destination), Some(next_hop), Some(prefix_length)) =
+                (interface(fields), destination, next_hop, prefix_length)
+            else {
+                self.ignored_rows += 1;
+                return;
+            };
+            Some(RouteEntry {
+                interface: index,
+                destination,
+                prefix_length,
+                next_hop,
+                metric,
+            })
         };
-        if !default || next_hop.is_unspecified() {
-            return;
-        }
+        self.engine.routes.apply(route_key, entry.clone(), at_ms);
         let key = format!(
             "{}|{}",
             fields.get("luid").map(Value::to_string).unwrap_or_default(),
-            next_hop
+            fields
+                .get("next_hop")
+                .map(Value::to_string)
+                .unwrap_or_default()
         );
-        if event.operation == Some(EventOperation::Delete) {
+        if deleted {
             self.default_routes.remove(&key);
             return;
         }
-        let Some(index) = interface(fields) else {
-            self.ignored_rows += 1;
+        let Some(entry) =
+            entry.filter(|entry| entry.prefix_length == 0 && !entry.next_hop.is_unspecified())
+        else {
             return;
         };
+        let (index, next_hop) = (entry.interface, entry.next_hop);
         if !self.default_routes.contains_key(&key) && self.default_routes.len() >= MAX_ROUTES {
             self.ignored_rows += 1;
             return;

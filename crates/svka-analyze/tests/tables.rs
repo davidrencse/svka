@@ -141,3 +141,67 @@ fn a_new_default_gateway_after_the_link_went_down_is_not_a_silent_change() {
             .contains(&svka_analyze::gateway::Indicator::G2)
     );
 }
+
+fn route(destination: &str, prefix_length: u8, next_hop: &str, metric: u32) -> Value {
+    json!({"family": "ipv4", "if_index": 12, "luid": 99, "destination": destination, "prefix_length": prefix_length, "next_hop": next_hop, "metric": metric, "protocol": 3, "origin": 0, "loopback": false})
+}
+
+#[test]
+fn s_route_change_01_split_default_routes_through_another_hop() {
+    let table = [
+        default_route("192.168.7.1"),
+        route("192.168.7.0", 24, "0.0.0.0", 256),
+    ];
+    let mut hijacked = table.to_vec();
+    hijacked.push(route("0.0.0.0", 1, "192.168.7.66", 1));
+    hijacked.push(route("128.0.0.0", 1, "192.168.7.66", 1));
+    let mut stream = Stream::new();
+    stream.baseline(Table::Routes, &table);
+    stream.change(Table::Routes, &table, &hijacked, 5_000);
+    let report = replay(&stream).report();
+    assert_eq!(report.routes.len(), 1, "{report:?}");
+    let change = &report.routes[0].changes[0];
+    assert_eq!(report.routes[0].class, "internet_ipv4");
+    assert_eq!(change.before.next_hop.to_string(), "192.168.7.1");
+    assert_eq!(change.after.next_hop.to_string(), "192.168.7.66");
+}
+
+#[test]
+fn route_replacement_in_one_update_and_metric_ties_are_not_changes() {
+    let table = [default_route("192.168.7.1")];
+    let mut replaced = default_route("192.168.7.1");
+    replaced["metric"] = json!(50);
+    let mut stream = Stream::new();
+    stream.baseline(Table::Routes, &table);
+    stream.change(Table::Routes, &table, &[replaced], 5_000);
+    let mut more = table.to_vec();
+    more.push(route("10.0.0.0", 8, "192.168.7.2", 1));
+    stream.change(Table::Routes, &table, &more, 5_000);
+    let report = replay(&stream).report();
+    assert!(report.routes.is_empty(), "{:?}", report.routes);
+}
+
+#[test]
+fn a_route_change_right_after_an_adapter_appears_is_explained() {
+    let table = [default_route("192.168.7.1")];
+    let vpn = [
+        default_route("192.168.7.1"),
+        json!({"family": "ipv4", "if_index": 40, "luid": 400, "destination": "0.0.0.0", "prefix_length": 1, "next_hop": "10.8.0.1", "metric": 1, "protocol": 3, "origin": 0, "loopback": false}),
+    ];
+    let mut stream = Stream::new();
+    stream.baseline(Table::Routes, &table);
+    let mut mitm = replay(&stream);
+    let mut later = Stream::new();
+    later.clock_ms = stream.clock_ms + 1_000;
+    later.change(
+        Table::Adapters,
+        &[],
+        &[json!({"if_index": 40, "luid": 400, "oper_status": 1})],
+        0,
+    );
+    later.change(Table::Routes, &table, &vpn, 2_000);
+    for event in &later.events {
+        mitm.apply(event);
+    }
+    assert!(mitm.report().routes.is_empty());
+}

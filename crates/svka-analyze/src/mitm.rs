@@ -9,6 +9,7 @@ use crate::gateway::{
     GatewayFinding, GatewayIdentity, GatewayWatch, RedirectFinding, RedirectWatch,
 };
 use crate::ndp::{NdpFinding, NdpWatch};
+use crate::route::{RouteFinding, RouteWatch};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MitmCounters {
@@ -27,6 +28,8 @@ pub struct MitmReport {
     pub ndp: Vec<NdpFinding>,
     pub gateway: Vec<GatewayFinding>,
     pub redirects: Vec<RedirectFinding>,
+    #[serde(default)]
+    pub routes: Vec<RouteFinding>,
     pub counters: MitmCounters,
 }
 
@@ -38,6 +41,7 @@ impl MitmReport {
             && self.ndp.is_empty()
             && self.gateway.is_empty()
             && self.redirects.is_empty()
+            && self.routes.is_empty()
     }
 }
 
@@ -47,6 +51,7 @@ pub struct MitmEngine {
     pub ndp: NdpWatch,
     pub gateway: GatewayWatch,
     pub redirects: RedirectWatch,
+    pub routes: RouteWatch,
     counters: MitmCounters,
 }
 
@@ -65,6 +70,7 @@ impl MitmEngine {
             ndp: NdpWatch::new(),
             gateway: GatewayWatch::new(),
             redirects: RedirectWatch::new(),
+            routes: RouteWatch::default(),
             counters: MitmCounters::default(),
         }
     }
@@ -180,6 +186,7 @@ impl MitmEngine {
             ndp: self.ndp.findings(),
             gateway: self.gateway.findings(),
             redirects: self.redirects.findings(),
+            routes: self.routes.findings(),
             counters: self.counters.clone(),
         }
     }
