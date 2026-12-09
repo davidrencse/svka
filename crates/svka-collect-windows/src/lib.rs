@@ -1,3 +1,4 @@
+mod changes;
 mod config;
 mod types;
 mod wfp;
@@ -14,6 +15,14 @@ mod ffi_config;
 #[allow(unsafe_code)]
 mod ffi_wfp;
 
+#[cfg(windows)]
+#[allow(unsafe_code)]
+mod ffi_watch;
+
+pub use changes::{
+    ChangeKind, FoldError, IndexedRows, RowChange, Table, TableState, baseline, diff, index_rows,
+    row_key, snapshot_rows,
+};
 pub use config::{
     Configuration, DohInterfaceServer, DohKnownServer, FirewallAction, FirewallProfile,
     FirewallProfileKind, FirewallRule, FirewallState, HostsEntry, HostsFile, InterfaceProfile,
@@ -77,5 +86,76 @@ pub fn snapshot() -> Result<HostSnapshot, CollectError> {
 
 #[cfg(not(windows))]
 pub fn snapshot() -> Result<HostSnapshot, CollectError> {
+    Err(CollectError::PlatformUnavailable)
+}
+
+pub struct ChangeWatcher {
+    #[cfg(windows)]
+    inner: ffi_watch::Watcher,
+}
+
+impl ChangeWatcher {
+    #[cfg(windows)]
+    pub fn start() -> Result<Self, (String, u32)> {
+        ffi_watch::Watcher::start().map(|inner| Self { inner })
+    }
+
+    #[cfg(not(windows))]
+    pub fn start() -> Result<Self, (String, u32)> {
+        Err(("platform".to_owned(), 50))
+    }
+
+    #[cfg(windows)]
+    #[must_use]
+    pub fn wait(
+        &self,
+        timeout: std::time::Duration,
+        settle: std::time::Duration,
+    ) -> std::collections::BTreeSet<Table> {
+        self.inner.wait(timeout, settle)
+    }
+
+    #[cfg(not(windows))]
+    #[must_use]
+    pub fn wait(
+        &self,
+        _timeout: std::time::Duration,
+        _settle: std::time::Duration,
+    ) -> std::collections::BTreeSet<Table> {
+        std::collections::BTreeSet::new()
+    }
+}
+
+#[cfg(windows)]
+pub fn read_table(
+    table: Table,
+) -> Result<(Vec<serde_json::Value>, Vec<TableFailure>), CollectError> {
+    Ok(ffi::read_table(table))
+}
+
+#[cfg(not(windows))]
+pub fn read_table(
+    _table: Table,
+) -> Result<(Vec<serde_json::Value>, Vec<TableFailure>), CollectError> {
+    Err(CollectError::PlatformUnavailable)
+}
+
+#[cfg(windows)]
+pub fn boot_identity() -> Result<BootIdentity, CollectError> {
+    Ok(ffi::boot_identity())
+}
+
+#[cfg(not(windows))]
+pub fn boot_identity() -> Result<BootIdentity, CollectError> {
+    Err(CollectError::PlatformUnavailable)
+}
+
+#[cfg(windows)]
+pub fn clock() -> Result<(u64, u64), CollectError> {
+    Ok(ffi::clock())
+}
+
+#[cfg(not(windows))]
+pub fn clock() -> Result<(u64, u64), CollectError> {
     Err(CollectError::PlatformUnavailable)
 }

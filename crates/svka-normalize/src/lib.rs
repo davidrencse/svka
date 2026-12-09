@@ -1,3 +1,5 @@
+pub mod events;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 

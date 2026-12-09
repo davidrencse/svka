@@ -424,6 +424,69 @@ fn filtering_platform_inventory_and_its_absence_are_reported() {
 }
 
 #[test]
+fn recorded_event_streams_are_checked_and_summarized() {
+    use svka_collect_windows::{Table, baseline, diff, snapshot_rows};
+    use svka_normalize::events::{Sequencer, timestamp};
+
+    let workspace = Workspace::new("events");
+    let before = fixture();
+    let mut after = fixture();
+    after.routes.push(route("198.51.100.0", 24, "0.0.0.0", 7));
+    after.tcp.clear();
+    let mut sequencer = Sequencer::new(svka_model::SchemaVersion::new(0, 1, 0));
+    let mut lines = Vec::new();
+    for table in Table::ALL {
+        for change in baseline(table, &snapshot_rows(&before, table)) {
+            lines.push(sequencer.change(timestamp("boot", 5, 0), &change));
+        }
+    }
+    for table in Table::ALL {
+        let changes = diff(
+            table,
+            &snapshot_rows(&before, table),
+            &snapshot_rows(&after, table),
+        );
+        for change in changes {
+            lines.push(sequencer.change(timestamp("boot", 9, 0), &change));
+        }
+    }
+    let stream: Vec<String> = lines
+        .iter()
+        .map(|event| serde_json::to_string(event).expect("serialize event"))
+        .collect();
+    let path = workspace.0.join("monitor.jsonl");
+    std::fs::write(&path, stream.join("\n")).expect("write stream");
+    let (ok, summary) = svka(&["events", text(&path)]);
+    assert!(ok, "{summary}");
+    assert!(summary.contains("stream is consistent"), "{summary}");
+    let (ok, json) = svka(&["events", "--json", text(&path)]);
+    assert!(ok);
+    let value: Value = serde_json::from_str(&json).expect("events json");
+    assert_eq!(value["tables"]["routes"]["added"], 1);
+    assert_eq!(
+        value["tables"]["routes"]["rows"],
+        serde_json::json!(after.routes.len())
+    );
+    assert_eq!(value["tables"]["tcp"]["rows"], 0);
+    assert_eq!(
+        value["tables"]["tcp"]["removed"],
+        serde_json::json!(before.tcp.len())
+    );
+    let mut broken = stream.clone();
+    broken.swap(0, 1);
+    broken.push("not json".to_owned());
+    let path = workspace.0.join("broken.jsonl");
+    std::fs::write(&path, broken.join("\n")).expect("write stream");
+    let (ok, summary) = svka(&["events", text(&path)]);
+    assert!(!ok);
+    assert!(
+        summary.contains("does not increase the sequence"),
+        "{summary}"
+    );
+    assert!(summary.contains("unreadable: line"), "{summary}");
+}
+
+#[test]
 fn bad_input_is_rejected_with_usage_errors() {
     assert!(!svka(&["nonsense"]).0);
     assert!(!svka(&["explain"]).0);

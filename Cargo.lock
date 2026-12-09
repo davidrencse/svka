@@ -703,7 +703,9 @@ name = "svka-normalize"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "serde_json",
  "svka-collect-windows",
+ "svka-model",
 ]
 
 [[package]]

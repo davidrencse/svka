@@ -1000,7 +1000,7 @@ fn registry_string(subkey: PCWSTR, value: PCWSTR) -> Option<String> {
     Some(String::from_utf16_lossy(&buffer[..end]))
 }
 
-fn boot_identity() -> BootIdentity {
+pub fn boot_identity() -> BootIdentity {
     let uptime_ms = unsafe { GetTickCount64() };
     let realtime_100ns = filetime_value(unsafe { GetSystemTimeAsFileTime() });
     let boot_counter = registry_dword(
@@ -1063,4 +1063,30 @@ pub fn snapshot() -> HostSnapshot {
             .collect(),
         elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
     }
+}
+
+pub fn read_table(table: crate::changes::Table) -> (Vec<serde_json::Value>, Vec<TableFailure>) {
+    fn values<T: serde::Serialize>(rows: &[T]) -> Vec<serde_json::Value> {
+        rows.iter()
+            .filter_map(|row| serde_json::to_value(row).ok())
+            .collect()
+    }
+    let mut failures = Vec::new();
+    let rows = match table {
+        crate::changes::Table::Adapters => values(&collect_adapters(&mut failures)),
+        crate::changes::Table::Routes => values(&collect_routes(&mut failures)),
+        crate::changes::Table::InterfaceMetrics => {
+            values(&collect_interface_metrics(&mut failures))
+        }
+        crate::changes::Table::Neighbors => values(&collect_neighbors(&mut failures)),
+        crate::changes::Table::Tcp => values(&collect_tcp(&mut failures)),
+        crate::changes::Table::Udp => values(&collect_udp(&mut failures)),
+    };
+    (rows, failures)
+}
+
+pub fn clock() -> (u64, u64) {
+    let uptime_ms = unsafe { GetTickCount64() };
+    let realtime_100ns = filetime_value(unsafe { GetSystemTimeAsFileTime() });
+    (uptime_ms, realtime_100ns)
 }

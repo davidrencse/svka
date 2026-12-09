@@ -321,7 +321,7 @@ pub fn health(snapshot: &HostSnapshot, normalization: &NormalizationReport) -> S
     if let Some(error) = &snapshot.configuration.hosts.error {
         let _ = writeln!(output, "hosts file error: {error}");
     }
-    output.push_str("not collected in this version: live change events, packet capture, Wi-Fi details, certificate stores\n");
+    output.push_str("not collected in this version: per-process connection and DNS events, packet capture, Wi-Fi details, certificate stores; svka monitor streams interface, route, neighbor, and socket table changes\n");
     output.push_str(&render::limitations(snapshot));
     output
 }

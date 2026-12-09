@@ -1,6 +1,7 @@
 mod baseline;
 mod exposure;
 mod findings;
+mod monitor;
 mod paths;
 mod render;
 mod report;
@@ -30,14 +31,20 @@ commands:
   hosts             entries in the hosts file
   processes         programs seen with network sockets
   snapshot          everything above as one JSON document, suitable for --from and replay
+  monitor           stream changes to interfaces, routes, neighbors, and sockets as JSON Lines
+  events FILE       check a recorded monitor stream and summarize what changed
   replay FILE       findings computed from a recorded snapshot instead of this computer
   baseline accept   record the current configuration as expected
   baseline status   show whether a baseline exists and what differs from it
 options:
   --from FILE       read a recorded snapshot instead of collecting from this computer
+  --duration SECS   stop monitor after this many seconds, default runs until stopped
+  --poll MS         how often monitor reads the socket tables, default 1000
   --baseline FILE   baseline location, default %LOCALAPPDATA%\\svka\\baseline.json";
 
-const COMMANDS: [&str; 19] = [
+const COMMANDS: [&str; 21] = [
+    "monitor",
+    "events",
     "inspect",
     "path",
     "findings",
@@ -65,6 +72,15 @@ struct Arguments {
     json: bool,
     from: Option<PathBuf>,
     baseline: Option<PathBuf>,
+    duration: Option<u64>,
+    poll: Option<u64>,
+}
+
+fn number(value: Option<String>, flag: &str) -> Result<u64, String> {
+    value
+        .and_then(|text| text.parse().ok())
+        .filter(|value| *value > 0)
+        .ok_or_else(|| format!("{flag} needs a positive whole number"))
 }
 
 fn parse(raw: Vec<String>) -> Result<Arguments, String> {
@@ -72,6 +88,8 @@ fn parse(raw: Vec<String>) -> Result<Arguments, String> {
     let mut json = false;
     let mut from = None;
     let mut baseline = None;
+    let mut duration = None;
+    let mut poll = None;
     let mut items = raw.into_iter();
     while let Some(item) = items.next() {
         match item.as_str() {
@@ -86,6 +104,8 @@ fn parse(raw: Vec<String>) -> Result<Arguments, String> {
                     items.next().ok_or("--baseline needs a file")?,
                 ));
             }
+            "--duration" => duration = Some(number(items.next(), "--duration")?),
+            "--poll" => poll = Some(number(items.next(), "--poll")?),
             "-h" | "--help" => positional.insert(0, "help".to_owned()),
             flag if flag.starts_with("--") => return Err(format!("unknown option {flag}")),
             _ => positional.push(item),
@@ -105,6 +125,8 @@ fn parse(raw: Vec<String>) -> Result<Arguments, String> {
         json,
         from,
         baseline,
+        duration,
+        poll,
     })
 }
 
@@ -185,6 +207,19 @@ fn main() -> ExitCode {
 {USAGE}"
         );
         return ExitCode::from(64);
+    }
+    if arguments.command == "monitor" {
+        return monitor::run(&monitor::Options {
+            duration: arguments.duration.map(std::time::Duration::from_secs),
+            socket_poll: std::time::Duration::from_millis(arguments.poll.unwrap_or(1000)),
+        });
+    }
+    if arguments.command == "events" {
+        let Some(path) = arguments.positional.first() else {
+            eprintln!("events needs a recorded monitor file\n{USAGE}");
+            return ExitCode::from(64);
+        };
+        return monitor::events_command(Path::new(path), arguments.json);
     }
     if arguments.command == "explain" && arguments.positional.is_empty() {
         eprintln!("explain needs a finding id\n{USAGE}");
