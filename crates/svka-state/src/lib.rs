@@ -1,3 +1,5 @@
+pub mod flows;
+
 use std::collections::BTreeMap;
 use std::net::IpAddr;
 

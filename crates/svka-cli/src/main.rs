@@ -1,6 +1,7 @@
 mod baseline;
 mod exposure;
 mod findings;
+mod flows;
 mod monitor;
 mod paths;
 mod render;
@@ -33,6 +34,7 @@ commands:
   snapshot          everything above as one JSON document, suitable for --from and replay
   monitor           stream changes to interfaces, routes, neighbors, and sockets as JSON Lines
   events FILE       check a recorded monitor stream and summarize what changed
+  flows FILE        connections rebuilt from a recorded monitor stream, with owning process and name
   replay FILE       findings computed from a recorded snapshot instead of this computer
   baseline accept   record the current configuration as expected
   baseline status   show whether a baseline exists and what differs from it
@@ -42,9 +44,10 @@ options:
   --poll MS         how often monitor reads the socket tables, default 1000
   --baseline FILE   baseline location, default %LOCALAPPDATA%\\svka\\baseline.json";
 
-const COMMANDS: [&str; 21] = [
+const COMMANDS: [&str; 22] = [
     "monitor",
     "events",
+    "flows",
     "inspect",
     "path",
     "findings",
@@ -220,6 +223,13 @@ fn main() -> ExitCode {
             return ExitCode::from(64);
         };
         return monitor::events_command(Path::new(path), arguments.json);
+    }
+    if arguments.command == "flows" {
+        let Some(path) = arguments.positional.first() else {
+            eprintln!("flows needs a recorded monitor file\n{USAGE}");
+            return ExitCode::from(64);
+        };
+        return flows::command(Path::new(path), arguments.json);
     }
     if arguments.command == "explain" && arguments.positional.is_empty() {
         eprintln!("explain needs a finding id\n{USAGE}");

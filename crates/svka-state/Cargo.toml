@@ -13,5 +13,8 @@ serde_json.workspace = true
 svka-model.workspace = true
 svka-collect-windows.workspace = true
 
+[dev-dependencies]
+svka-normalize.workspace = true
+
 [lints]
 workspace = true

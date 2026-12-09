@@ -217,5 +217,35 @@ fn monitor_reports_route_socket_firewall_and_connection_changes_on_ci_runners() 
         "{}",
         String::from_utf8_lossy(&summary.stdout)
     );
+    let flows = Command::new(env!("CARGO_BIN_EXE_svka"))
+        .args(["flows", "--json"])
+        .arg(&stream_path)
+        .output()
+        .expect("run flows");
+    let flows_text = String::from_utf8_lossy(&flows.stdout).into_owned();
+    std::fs::write(directory.join("flows.json"), &flows_text).expect("write flows");
+    let flows: Value = serde_json::from_str(&flows_text).expect("flows json");
+    let find = |local: u16, remote: u16, direction: &str| {
+        ["open", "closed"].iter().find_map(|state| {
+            flows[*state].as_array().and_then(|list| {
+                list.iter()
+                    .find(|flow| {
+                        flow["key"]["local_port"] == local
+                            && flow["key"]["remote_port"] == remote
+                            && flow["direction"] == direction
+                    })
+                    .map(|_| *state)
+            })
+        })
+    };
+    let outbound = find(exercise.client_port, exercise.port, "outbound");
+    let inbound = find(exercise.port, exercise.client_port, "inbound");
+    let flow_report = format!(
+        "outbound flow {outbound:?}, inbound flow {inbound:?}, counters {}",
+        flows["counters"]
+    );
+    println!("{flow_report}");
+    std::fs::write(directory.join("flows-check.txt"), &flow_report).expect("write flow report");
     assert!(passed, "{report}");
+    assert!(outbound.is_some() && inbound.is_some(), "{flow_report}");
 }

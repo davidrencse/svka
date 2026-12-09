@@ -429,7 +429,17 @@ fn recorded_event_streams_are_checked_and_summarized() {
     use svka_normalize::events::{Sequencer, timestamp};
 
     let workspace = Workspace::new("events");
-    let before = fixture();
+    let mut before = fixture();
+    before.tcp.push(svka_collect_windows::TcpEndpoint {
+        family: Family::Ipv4,
+        local_address: "10.0.0.5".parse().expect("address"),
+        local_port: 50_123,
+        local_scope_id: None,
+        remote_address: "198.51.100.20".parse().expect("address"),
+        remote_port: 443,
+        state: svka_collect_windows::TcpState::Established,
+        pid: 4321,
+    });
     let mut after = fixture();
     after.routes.push(route("198.51.100.0", 24, "0.0.0.0", 7));
     after.tcp.clear();
@@ -471,6 +481,33 @@ fn recorded_event_streams_are_checked_and_summarized() {
     assert_eq!(
         value["tables"]["tcp"]["removed"],
         serde_json::json!(before.tcp.len())
+    );
+    let connected = before
+        .tcp
+        .iter()
+        .filter(|row| {
+            !row.remote_address.is_unspecified()
+                && !matches!(
+                    row.state,
+                    svka_collect_windows::TcpState::Listen
+                        | svka_collect_windows::TcpState::Closed
+                        | svka_collect_windows::TcpState::DeleteTcb
+                        | svka_collect_windows::TcpState::Unknown
+                )
+        })
+        .count();
+    assert!(connected > 0);
+    let (ok, flows) = svka(&["flows", "--json", text(&path)]);
+    assert!(ok, "{flows}");
+    let flows: Value = serde_json::from_str(&flows).expect("flows json");
+    assert_eq!(flows["open"], serde_json::json!([]));
+    assert_eq!(flows["closed"].as_array().map(Vec::len), Some(connected));
+    assert_eq!(flows["counters"]["undecodable"], 0);
+    let (ok, table) = svka(&["flows", text(&path)]);
+    assert!(ok, "{table}");
+    assert!(
+        table.contains(&format!("0 open, {connected} closed")),
+        "{table}"
     );
     let mut broken = stream.clone();
     broken.swap(0, 1);
