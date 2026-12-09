@@ -237,3 +237,25 @@ fn d_proxy_01_a_proxy_appearing_after_the_baseline() {
     steady.baseline(Table::Proxy, &[proxy("proxy.corp.example:3128", "")]);
     assert!(replay(&steady).report().proxies.is_empty());
 }
+
+#[test]
+fn findings_are_keyed_by_the_network_profile_when_it_is_known() {
+    let first = [default_route("192.168.7.1")];
+    let second = [default_route("192.168.7.254")];
+    let mut stream = Stream::new();
+    stream.baseline(
+        Table::Adapters,
+        &[json!({"if_index": 12, "luid": 99, "adapter_name": "{ABCD-1234}", "oper_status": 1})],
+    );
+    stream.baseline(
+        Table::InterfaceProfiles,
+        &[json!({"adapter_id": "{abcd-1234}", "network_name": "HomeNet", "profile": "private"})],
+    );
+    stream.baseline(Table::Routes, &first);
+    stream.change(Table::Routes, &first, &second, 30_000);
+    let mitm = replay(&stream);
+    assert_eq!(mitm.profile_for(12), "network:HomeNet");
+    assert_eq!(mitm.profile_for(13), "interface:13");
+    let report = mitm.report();
+    assert_eq!(report.gateway[0].profile, "network:HomeNet");
+}

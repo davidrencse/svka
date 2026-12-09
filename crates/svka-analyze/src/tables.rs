@@ -12,9 +12,10 @@ use crate::route::RouteEntry;
 const MAX_NEIGHBORS: usize = 16_384;
 const MAX_ROUTES: usize = 1_024;
 
-#[must_use]
-pub fn profile_for(interface: u32) -> String {
-    format!("interface:{interface}")
+fn strip_guid(value: &str) -> String {
+    value
+        .trim_matches(|c| c == '{' || c == '}')
+        .to_ascii_lowercase()
 }
 
 fn row(event: &NetworkEvent) -> Option<&Map<String, Value>> {
@@ -41,6 +42,8 @@ pub struct TableMitm {
     engine: MitmEngine,
     neighbors: BTreeMap<(u32, IpAddr), Mac>,
     default_routes: BTreeMap<String, (u32, IpAddr)>,
+    adapters: BTreeMap<u32, String>,
+    networks: BTreeMap<String, String>,
     pub ignored_rows: u64,
 }
 
@@ -50,12 +53,46 @@ impl TableMitm {
         Self::default()
     }
 
+    #[must_use]
+    pub fn profile_for(&self, interface: u32) -> String {
+        self.adapters
+            .get(&interface)
+            .and_then(|adapter| self.networks.get(adapter))
+            .map_or_else(
+                || format!("interface:{interface}"),
+                |network| format!("network:{network}"),
+            )
+    }
+
+    fn interface_profile(&mut self, event: &NetworkEvent) {
+        if event.payload.get("table").and_then(Value::as_str) != Some("interface_profiles") {
+            return;
+        }
+        let Some(fields) = row(event) else {
+            return;
+        };
+        let Some(adapter) = fields.get("adapter_id").and_then(Value::as_str) else {
+            return;
+        };
+        let adapter = strip_guid(adapter);
+        if event.operation == Some(EventOperation::Delete) {
+            self.networks.remove(&adapter);
+            return;
+        }
+        if let Some(name) = fields.get("network_name").and_then(Value::as_str)
+            && (self.networks.contains_key(&adapter) || self.networks.len() < MAX_ROUTES)
+        {
+            self.networks.insert(adapter, name.to_owned());
+        }
+    }
+
     pub fn apply(&mut self, event: &NetworkEvent) {
         let at_ms = event.time.monotonic_ns / 1_000_000;
         match event.kind {
             EventKind::Neighbor => self.neighbor(event, at_ms),
             EventKind::Route => self.route(event, at_ms),
             EventKind::Link => self.link(event),
+            EventKind::FirewallRuleset => self.interface_profile(event),
             EventKind::Dns => self.dns(event, at_ms),
             EventKind::ProxyConfig => {
                 if event.operation != Some(EventOperation::Delete)
@@ -106,7 +143,7 @@ impl TableMitm {
             return;
         }
         let previous = self.neighbors.insert((index, ip), mac);
-        let profile = profile_for(index);
+        let profile = self.profile_for(index);
         self.engine
             .observe_neighbor(index, ip, mac, &profile, at_ms);
         let is_gateway = self
@@ -155,6 +192,15 @@ impl TableMitm {
         let Some(index) = interface(fields) else {
             return;
         };
+        if let Some(adapter) = fields.get("adapter_name").and_then(Value::as_str)
+            && (self.adapters.contains_key(&index) || self.adapters.len() < MAX_ROUTES)
+        {
+            if event.operation == Some(EventOperation::Delete) {
+                self.adapters.remove(&index);
+            } else {
+                self.adapters.insert(index, strip_guid(adapter));
+            }
+        }
         let down = event.operation == Some(EventOperation::Delete)
             || fields
                 .get("oper_status")
@@ -166,7 +212,9 @@ impl TableMitm {
                 .link_changed(event.time.monotonic_ns / 1_000_000);
         }
         if down {
-            self.engine.gateway.link_down(&profile_for(index), index);
+            self.engine
+                .gateway
+                .link_down(&self.profile_for(index), index);
         }
     }
 
@@ -234,7 +282,7 @@ impl TableMitm {
         self.default_routes.insert(key, (index, next_hop));
         let mac = self.neighbors.get(&(index, next_hop)).copied();
         self.engine.observe_gateway(
-            &profile_for(index),
+            &self.profile_for(index),
             GatewayIdentity {
                 interface: index,
                 gateway: next_hop,
@@ -244,7 +292,7 @@ impl TableMitm {
         );
         if let Some(mac) = mac {
             self.engine
-                .observe_neighbor(index, next_hop, mac, &profile_for(index), at_ms);
+                .observe_neighbor(index, next_hop, mac, &self.profile_for(index), at_ms);
         }
     }
 
