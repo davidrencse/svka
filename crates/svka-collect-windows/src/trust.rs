@@ -36,6 +36,7 @@ pub fn filetime_to_unix(low: u32, high: u32) -> i64 {
     i64::try_from(seconds).unwrap_or(i64::MAX)
 }
 
+#[cfg(windows)]
 #[must_use]
 pub fn hex(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);

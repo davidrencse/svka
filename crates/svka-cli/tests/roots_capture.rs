@@ -49,7 +49,7 @@ impl Drop for Installed {
                 "-NonInteractive",
                 "-Command",
                 &format!(
-                    "Remove-Item -Path Cert:\\LocalMachine\\Root\\{0} -ErrorAction SilentlyContinue; Remove-Item -Path Cert:\\LocalMachine\\My\\{0} -ErrorAction SilentlyContinue",
+                    "Import-Module Microsoft.PowerShell.Security; Remove-Item -Path Cert:\\LocalMachine\\Root\\{0} -ErrorAction SilentlyContinue; Remove-Item -Path Cert:\\LocalMachine\\My\\{0} -ErrorAction SilentlyContinue",
                     self.0
                 ),
             ])
@@ -69,7 +69,7 @@ fn s_tls_root_01_a_root_added_on_the_runner_is_flagged() {
     std::fs::write(&baseline, serde_json::to_vec_pretty(&before).expect("json"))
         .expect("write baseline");
     let thumbprint = powershell(&format!(
-        "$ErrorActionPreference = 'Stop'; $c = New-SelfSignedCertificate -Subject '{SUBJECT}' -CertStoreLocation Cert:\\LocalMachine\\My -KeyUsage CertSign,CRLSign -TextExtension @('2.5.29.19={{text}}CA=true') -NotAfter (Get-Date).AddDays(2); $file = Join-Path $env:TEMP 'svka-root-check.cer'; Export-Certificate -Cert $c -FilePath $file | Out-Null; Import-Certificate -FilePath $file -CertStoreLocation Cert:\\LocalMachine\\Root | Out-Null; Remove-Item $file; $c.Thumbprint"
+        "$ErrorActionPreference = 'Stop'; Import-Module Microsoft.PowerShell.Security; Import-Module PKI; $c = New-SelfSignedCertificate -Subject '{SUBJECT}' -CertStoreLocation Cert:\\LocalMachine\\My -KeyUsage CertSign,CRLSign -TextExtension @('2.5.29.19={{text}}CA=true') -NotAfter (Get-Date).AddDays(2); $file = Join-Path $env:TEMP 'svka-root-check.cer'; Export-Certificate -Cert $c -FilePath $file | Out-Null; Import-Certificate -FilePath $file -CertStoreLocation Cert:\\LocalMachine\\Root | Out-Null; Remove-Item $file; $c.Thumbprint"
     ))
     .to_ascii_lowercase();
     let installed = Installed(thumbprint.clone());
